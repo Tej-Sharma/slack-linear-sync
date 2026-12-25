@@ -17,6 +17,7 @@ import {
   startOfDayMs,
   startOfNextDayMs,
   taskOfThread,
+  taskSource,
   tomorrowMorningIso,
   workSearchFromUrl,
   type IncomingItem,
@@ -429,6 +430,18 @@ describe("what comes in", () => {
     );
     expect(after.needsYou.map((task) => task.title).toSorted()).toEqual(["done", "held"]);
     expect(after.backlog.map((task) => task.title)).toEqual(["later"]);
+  });
+
+  it("knows which app a task came from, also once it is a chat", () => {
+    const ticket = came("ticket", { refs: ["ABC-1"], at: at(9), parts: [ticketPart] });
+    const asked = came("asked", { refs: ["ABC-1"], at: at(13) });
+    const sources = (list: WorkList) => allWorkTasks(list).map(taskSource);
+    expect(sources(place([asked]))).toEqual(["slack"]);
+    expect(sources(place([], [], [running("own")]))).toEqual([null]);
+    const threads = [running("ABC-1 fix the menu")];
+    expect(sources(place([{ ...ticket, needsYou: false }], [], threads))).toEqual(["linear"]);
+    // Someone waits in Slack now, so that is what the task shows.
+    expect(sources(place([{ ...ticket, needsYou: false }, asked], [], threads))).toEqual(["slack"]);
   });
 
   it("ends a hold by itself", () => {

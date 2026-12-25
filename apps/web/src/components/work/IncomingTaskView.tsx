@@ -10,6 +10,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
+import { SourceLogo, TaskHeader } from "./TaskSource";
 import { useWorkActions } from "./useWork";
 import {
   searchAfterTask,
@@ -47,10 +48,7 @@ export function IncomingTaskView(props: {
 
   return (
     <WorkspacePageContainer>
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-balance wrap-anywhere" dir="auto">
-          {task.title}
-        </h1>
+      <TaskHeader task={task}>
         <p className="flex items-center gap-2 text-base text-muted-foreground">
           <WorkDot task={task} />
           <span>
@@ -81,7 +79,7 @@ export function IncomingTaskView(props: {
             </T>
           </p>
         )}
-      </header>
+      </TaskHeader>
 
       {isAway ? (
         <div>
@@ -195,6 +193,7 @@ function PartText({ part }: { readonly part: Part }) {
         rel="noreferrer"
         className="flex w-fit items-center gap-1.5 rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
+        <SourceLogo source={part.source} />
         {part.name}
         <ExternalLinkIcon aria-hidden className="size-3.5 text-muted-foreground" />
       </a>

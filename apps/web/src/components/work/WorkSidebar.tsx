@@ -25,6 +25,7 @@ import {
 import { Textarea } from "../ui/textarea";
 import { useTaskKeys } from "./useTaskKeys";
 import { IncomingStatus } from "./IncomingStatus";
+import { TaskMark } from "./TaskSource";
 import { useMachineName, useWorkActions, useWorkList } from "./useWork";
 import {
   allWorkTasks,
@@ -37,7 +38,7 @@ import {
   type WorkTask,
 } from "./work.logic";
 import { useIncoming, useIncomingMarks, useWorkItems } from "./workStore";
-import { useTaskNote, WorkDot } from "./workCopy";
+import { useTaskNote } from "./workCopy";
 import { WorkModeSwitch } from "./WorkModeSwitch";
 
 const GROUPS: ReadonlyArray<{
@@ -285,12 +286,17 @@ function TaskRow({ task, selected }: { readonly task: WorkTask; readonly selecte
           else if (task.kind === "incoming") void startIncoming(task);
         }}
       >
-        <WorkDot task={task} />
+        <TaskMark task={task} />
         <span className={cn("flex min-w-0 flex-1 flex-col", needsDetailsButton && "pe-7")}>
           <span className="truncate text-sidebar-foreground" dir="auto">
             {task.title}
           </span>
-          <span className="truncate text-xs font-normal">
+          <span
+            className={cn(
+              "truncate text-xs font-normal",
+              task.reason === "failed" && "text-destructive-foreground",
+            )}
+          >
             {machine === null ? reason : `${machine} · ${reason}`}
           </span>
         </span>

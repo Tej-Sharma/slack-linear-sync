@@ -23,6 +23,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { IncomingOnTask, IncomingTaskView } from "./IncomingTaskView";
+import { TaskHeader, TaskMark } from "./TaskSource";
 import { useMachineName, useWorkActions, useWorkList } from "./useWork";
 import {
   allWorkTasks,
@@ -142,10 +143,7 @@ function ThreadTaskView(props: {
 
   return (
     <WorkspacePageContainer>
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-balance wrap-anywhere" dir="auto">
-          {task.title}
-        </h1>
+      <TaskHeader task={task}>
         <p className="text-base text-muted-foreground">
           {m(REASON_SENTENCE[task.reason])}
           {task.group === "held" && snoozedUntil !== null ? (
@@ -158,7 +156,7 @@ function ThreadTaskView(props: {
             </>
           ) : null}
         </p>
-      </header>
+      </TaskHeader>
 
       <section className="flex flex-col gap-4 rounded-2xl border bg-card p-5">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -433,10 +431,7 @@ function ItemTaskView({ task, list }: { readonly task: ItemTask; readonly list: 
 
   return (
     <WorkspacePageContainer>
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight text-balance wrap-anywhere" dir="auto">
-          {task.title}
-        </h1>
+      <TaskHeader task={task}>
         <p className="text-base text-muted-foreground">
           {task.group === "done" ? (
             <T>You finished this today.</T>
@@ -446,7 +441,7 @@ function ItemTaskView({ task, list }: { readonly task: ItemTask; readonly list: 
             <T>The chat is open, but you have not sent it yet.</T>
           )}
         </p>
-      </header>
+      </TaskHeader>
       {task.group === "done" ? (
         <div>
           <Button variant="outline" onClick={() => actions.reopenItem(item.id)}>
@@ -628,12 +623,15 @@ function LaterRow({ task, note }: { readonly task: WorkTask; readonly note: Reac
       <button
         type="button"
         onClick={() => void actions.openTask(task)}
-        className="flex min-w-0 flex-1 cursor-pointer flex-col px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span className="w-full truncate text-sm font-medium" dir="auto">
-          {task.title}
+        <TaskMark task={task} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium" dir="auto">
+            {task.title}
+          </span>
+          <span className="text-xs text-muted-foreground">{note}</span>
         </span>
-        <span className="text-xs text-muted-foreground">{note}</span>
       </button>
       {hasChat(task) ? (
         <Button size="sm" variant="ghost" onClick={() => void actions.openDetails(task)}>

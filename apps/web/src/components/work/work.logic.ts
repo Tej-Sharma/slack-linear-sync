@@ -50,6 +50,7 @@ export const IncomingItem = Schema.Struct({
   refs: Schema.Array(Schema.String),
 });
 export type IncomingItem = typeof IncomingItem.Type;
+export type IncomingSource = IncomingItem["parts"][number]["source"];
 
 export const IncomingAnswer = Schema.Struct({
   checkedAt: Schema.NullOr(Schema.String),
@@ -281,6 +282,14 @@ const reasonRank = (task: WorkTask) => {
 export function isUrgent(task: WorkTask): boolean {
   if (task.kind === "incoming") return task.item.urgent;
   return task.kind === "thread" && task.incoming.some(({ item, isNew }) => isNew && item.urgent);
+}
+
+/** The app a task came from. A chat has one when something that came in is about it. */
+export function taskSource(task: WorkTask): IncomingSource | null {
+  if (task.kind === "item") return null;
+  if (task.kind === "incoming") return task.item.parts[0]?.source ?? null;
+  const waiting = task.reason === "message" ? task.incoming.find(({ isNew }) => isNew) : undefined;
+  return (waiting ?? task.incoming.at(-1))?.item.parts[0]?.source ?? null;
 }
 
 /** A ticket changes for many reasons; only a message or a review means that a person waits. */
