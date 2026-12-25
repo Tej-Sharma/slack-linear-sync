@@ -17,6 +17,8 @@ declare module "vite-plus/test/browser" {
 // Setup runs before those imports.
 localStorage.clear();
 sessionStorage.clear();
+// T3's own sidebar tests need the thread list, which the Tasks view replaces by default.
+localStorage.setItem("t3code:work-mode:v1", JSON.stringify("sessions"));
 await Promise.all(
   (await indexedDB.databases()).map(
     ({ name }) =>

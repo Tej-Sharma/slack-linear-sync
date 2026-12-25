@@ -1,123 +1,102 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# Slack & Linear Sync, Custom Frontend for T3 Code
 
-<h1 align="center">T3 Code</h1>
+Slack messages, Linear tickets and GitHub reviews become one task list in T3 Code. Click one, and your agent starts with the whole story.
 
-<p align="center">The open-source control plane for coding agents.</p>
+It only reads. It never posts, replies or changes a ticket.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+> **This is an unofficial fork based on the T3 Code source code.** [Constella](https://www.constella.app) makes it. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The official T3 Code is at [t3.codes](https://t3.codes) and [pingdotgg/t3code](https://github.com/pingdotgg/t3code). Please don't report problems with this fork there.
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+See what it looks like: [constella.app/t3](https://www.constella.app/t3)
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+## Set it up
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+You need a Mac with [T3 Code](https://t3.codes). Paste this in Terminal. It asks what to connect, and you can skip any app.
 
-## What you get
-
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
-
-## Install
-
-### Desktop app
-
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
-
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+```sh
+curl -fsSL https://www.constella.app/t3/install.sh | bash
 ```
 
-On Windows, in PowerShell:
+On a second computer add `-s window` after `bash`: it only gets the window. `-s remove` takes everything away.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+A custom window can read your chats and run commands, so only use it if you trust it. That is why its code is here.
+
+## How it works
+
+- **The helper** runs on one Mac. Every 15 minutes it reads your apps and leaves the list in a file in T3 Code's "No project" folder.
+  - Slack: through your own [Constella](https://www.constella.app) account. On its free plan Slack stays connected for 24 hours, on Ultra it stays.
+  - Linear: with a key of your own.
+  - GitHub: with the `gh` command you are already signed in to.
+- **The window** is T3 Code's own, with the list in the sidebar. It reads that file through T3 Code's own connection, so your other computers show the same list.
+- **An agent**, your own Claude Code or Codex, marks what is urgent, if you say yes in the setup.
+- **Updates**: each Mac looks for a new build every hour, and takes the one made for its T3 Code version.
+
+Your settings and keys stay in `~/.config/constella-work` on your Mac. The Constella sign-in is the one in `~/.constella`, shared with your other coding tools.
+
+## Where things are
+
+Everything else in this repository is T3 Code.
+
+| What                                               | Where                           |
+| -------------------------------------------------- | ------------------------------- |
+| The list, a task, the Backlog                      | `apps/web/src/components/work/` |
+| What becomes a task, and what needs you            | `work-helper/rules.mjs`         |
+| Reading Slack through Constella, Linear and GitHub | `work-helper/read.mjs`          |
+| What an agent is asked about urgency               | `work-helper/urgency.mjs`       |
+| The setup                                          | `work-helper/setup.mjs`         |
+
+## Help out
+
+Bugs and ideas are welcome as issues. For a change, open a pull request here, not in T3 Code's repository.
+
+Install [Vite+](https://viteplus.dev/guide/) first, which T3 Code is built with. Then:
+
+```sh
+git clone --depth 1 https://github.com/Tej-Sharma/slack-linear-sync
+cd slack-linear-sync
+vp i                          # T3 Code's packages
+npm ci --prefix work-helper   # the helper's
+vp run dev:web                # then View > Use Custom Frontend… and paste the Local address
 ```
 
-To try it once without an install, run `npx t3@latest`.
+Before you send it:
 
-### Phone
+```sh
+vp exec effect-tsgo vp check apps/web/src/components/work work-helper
+node --test work-helper/*.test.mjs
+(cd apps/web && vp test run --project unit src/components/work)
+```
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+Use made-up names, messages and keys in tests and pictures.
 
-### Sign in to an agent
+A build updates itself on everyone's Mac, so only the maintainer reads changes in and publishes. Your pull request is closed when the build with your change is out, and the commit names you.
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+Found a way to read someone's data or run something on their Mac? Don't open an issue. Use **Security > Report a vulnerability** here.
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+## For the maintainer
 
-## "Wait, what are you selling me?"
+This repository is made by `work-helper/publish.mjs`: one commit for each build, on top of T3 Code's own history. Don't merge on GitHub, the next build would stop and say so. Take a change into the working copy instead, read all of it, and publish:
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+```sh
+gh pr diff NUMBER --repo Tej-Sharma/slack-linear-sync | git apply -3
+```
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+1. Run the checks above, and all unit tests in `apps/web`. Commit and push.
+2. Try it without publishing: `node work-helper/publish.mjs --dry-run DIR`, serve DIR on a local port, and run the program with `WORK_WINDOW_RELEASES=http://127.0.0.1:PORT`, a throwaway `HOME` and `WORK_HELPER_LABEL=test.something`.
+3. Publish: `node work-helper/publish.mjs`. It stops when the build or its source has something private in it. The words it looks for are in `~/.config/constella-work/private-words.txt`, one on each line, because the list itself is private.
 
-## Documentation
+For a new T3 Code version, in the working copy. Its first commit is T3 Code's release without its history.
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
+```sh
+git fetch --depth 1 upstream tag v0.1.18
+start=$(git commit-tree 'v0.1.18^{tree}' -m "T3 Code v0.1.18")
+old=$(git rev-list --max-parents=0 HEAD)
+git switch -c t3-0.1.18
+git rebase --onto "$start" "$old"
+vp i
+```
 
-[All docs](./docs/README.md) has the full list.
+Fix conflicts by keeping what our change is for and using T3 Code's new code. Then publish, and push the new branch with `git push -u origin t3-0.1.18`. Never push to `upstream`. Keep the old branch.
 
-## Contributing
+## Licence
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
-
-## License
-
-The source code in this repository is licensed under the [MIT License](./LICENSE).
-
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+MIT, like T3 Code. See [LICENSE](./LICENSE). It covers the code, not T3's name and logos: see [TRADEMARK.md](./TRADEMARK.md).

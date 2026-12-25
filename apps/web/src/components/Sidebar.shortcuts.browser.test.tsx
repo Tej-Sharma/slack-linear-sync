@@ -87,3 +87,94 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   await userEvent.keyboard("{Meta>}1{/Meta}");
   expect(router.history.location.pathname).toBe(path(second.id));
 });
+
+it("moves between tasks with T3's thread keys", async () => {
+  const threads = ["thread-a", "thread-b"].map((id) => threadWithHistory(id, 1));
+  using _environment = installFakeEnvironment(threads);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  localStorage.setItem("t3code:work-mode:v1", JSON.stringify("tasks"));
+  using _mode = {
+    [Symbol.dispose]: () => localStorage.setItem("t3code:work-mode:v1", JSON.stringify("sessions")),
+  };
+  await page.viewport(1400, 900);
+  const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path("thread-a")] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Needs you")).toBeVisible();
+
+  // From a chat, to the next task's chat, even while typing.
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path("thread-b")));
+
+  // The jump keys count the tasks from the top.
+  await userEvent.keyboard("{Meta>}1{/Meta}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path("thread-a")));
+
+  // From a task's page, to the next task's page.
+  await router.navigate({ to: "/work", search: {} });
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await vi.waitFor(() => expect(router.state.location.search.task).toBeDefined());
+  const first = router.state.location.search.task;
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await vi.waitFor(() => expect(router.state.location.search.task).not.toBe(first));
+  expect(router.history.location.pathname).toBe("/work");
+});
+
+it("opens T3's own chat view when a task in the list is clicked", async () => {
+  const threads = ["thread-a", "thread-b"].map((id) => threadWithHistory(id, 1));
+  using _environment = installFakeEnvironment(threads);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  localStorage.setItem("t3code:work-mode:v1", JSON.stringify("tasks"));
+  using _mode = {
+    [Symbol.dispose]: () => localStorage.setItem("t3code:work-mode:v1", JSON.stringify("sessions")),
+  };
+  await page.viewport(1400, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/work?backlog=true"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const details = page.getByRole("button", { name: /^Details of / });
+  await expect.element(details.first()).toBeInTheDocument();
+  const row = () => details.first().element().closest("li")?.querySelector("button");
+
+  await userEvent.click(row()!);
+  await vi.waitFor(() =>
+    expect(router.history.location.pathname).toMatch(new RegExp(`^/${ENVIRONMENT_ID}/thread-`)),
+  );
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  // The page about the task stays one click away, and the chat one click back.
+  await userEvent.click(details.first());
+  await vi.waitFor(() => expect(router.state.location.search.task).toBeDefined());
+  expect(router.history.location.pathname).toBe("/work");
+  await userEvent.click(row()!);
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  // Starting a task opens T3's new chat with the words in it.
+  await userEvent.fill(page.getByLabelText("Add a thought or a task"), "Fix the menu");
+  await userEvent.click(page.getByRole("button", { name: "Start now" }));
+  await vi.waitFor(() => expect(router.history.location.pathname).toMatch(/^\/draft\//));
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Fix the menu");
+
+  // Unsent, it opens again from the list, and its details still have Done and Delete.
+  await router.navigate({ to: "/work", search: { backlog: true } });
+  await userEvent.click(page.getByRole("button", { name: /^Fix the menu/ }));
+  await vi.waitFor(() => expect(router.history.location.pathname).toMatch(/^\/draft\//));
+  await router.navigate({ to: "/work", search: { backlog: true } });
+  await userEvent.click(page.getByRole("button", { name: "Details", exact: true }));
+  await expect.element(page.getByRole("button", { name: "Delete" })).toBeVisible();
+});

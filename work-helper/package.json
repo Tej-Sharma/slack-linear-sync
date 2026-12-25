@@ -1,0 +1,9 @@
+{
+  "name": "slack-linear-sync",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "constella": "0.3.2",
+    "esbuild": "0.28.2"
+  }
+}
