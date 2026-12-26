@@ -29,6 +29,8 @@ import {
   type IncomingMark,
   type WorkItem,
 } from "./work.logic";
+import { noteFile, projectNote, type ProjectView } from "./projects";
+import { Goals, PlacedItems, Projects, type Goal, type Placed, type Project } from "./projectData";
 import { TaskPages, type TaskPage } from "./taskPage";
 
 /**
@@ -45,6 +47,9 @@ const CHECK_FILE = ".work-list-check.json";
 const ITEMS_KEY = "t3code:work-items:v1";
 const MARKS_KEY = "t3code:work-incoming:v1";
 const PAGES_KEY = "t3code:work-pages:v1";
+const PROJECTS_KEY = "t3code:work-projects:v1";
+const GOALS_KEY = "t3code:work-goals:v1";
+const PLACED_KEY = "t3code:work-placed:v1";
 const HOME_KEY = "t3code:work-home:v1";
 
 const REFRESH_MS = 15_000;
@@ -58,6 +63,9 @@ const LATE_MS = 15 * 60_000;
 const NO_ITEMS: ReadonlyArray<WorkItem> = [];
 const NO_MARKS: ReadonlyArray<IncomingMark> = [];
 const NO_PAGES: ReadonlyArray<TaskPage> = [];
+const NO_PROJECTS: ReadonlyArray<Project> = [];
+const NO_GOALS: ReadonlyArray<Goal> = [];
+const NO_PLACED: ReadonlyArray<Placed> = [];
 
 /** The computer that had the list last, and its last answer. */
 const Home = Schema.NullOr(
@@ -75,6 +83,19 @@ export function useIncomingMarks() {
 
 export function useTaskPages() {
   return useLocalStorage(PAGES_KEY, NO_PAGES, TaskPages);
+}
+
+export function useProjects() {
+  return useLocalStorage(PROJECTS_KEY, NO_PROJECTS, Projects);
+}
+
+export function useGoals() {
+  return useLocalStorage(GOALS_KEY, NO_GOALS, Goals);
+}
+
+/** What came in that the user put into a project. */
+export function usePlaced() {
+  return useLocalStorage(PLACED_KEY, NO_PLACED, PlacedItems);
 }
 
 export type IncomingProblem = "none" | "noHelper" | "away" | "stopped";
@@ -223,16 +244,42 @@ async function syncShared(home: Computer, incoming: IncomingAnswer) {
     items: readLocalStorageValue(ITEMS_KEY, NO_ITEMS, WorkItems),
     marks: readLocalStorageValue(MARKS_KEY, NO_MARKS, IncomingMarks),
     pages: readLocalStorageValue(PAGES_KEY, NO_PAGES, TaskPages),
+    projects: readLocalStorageValue(PROJECTS_KEY, NO_PROJECTS, Projects),
+    goals: readLocalStorageValue(GOALS_KEY, NO_GOALS, Goals),
+    placed: readLocalStorageValue(PLACED_KEY, NO_PLACED, PlacedItems),
   };
   const merged = mergeSharedWork(ours, shared, incoming.items, Date.now());
   if (!isSameWork(merged, ours)) {
     writeLocalStorageValue(ITEMS_KEY, merged.items, NO_ITEMS, WorkItems);
     writeLocalStorageValue(MARKS_KEY, merged.marks, NO_MARKS, IncomingMarks);
     writeLocalStorageValue(PAGES_KEY, merged.pages ?? NO_PAGES, NO_PAGES, TaskPages);
+    writeLocalStorageValue(PROJECTS_KEY, merged.projects ?? NO_PROJECTS, NO_PROJECTS, Projects);
+    writeLocalStorageValue(GOALS_KEY, merged.goals ?? NO_GOALS, NO_GOALS, Goals);
+    writeLocalStorageValue(PLACED_KEY, merged.placed ?? NO_PLACED, NO_PLACED, PlacedItems);
   }
   if (theirs === null || !isSameWork(merged, shared)) {
     await writeText(home, SHARED_FILE, encodeShared(merged));
   }
+}
+
+/** Where the main chat finds the note about its project, or null while its computer is away. */
+export function notePath(environmentId: EnvironmentId, projectId: string): string | null {
+  const computer = connectedComputers().find((one) => one.environmentId === environmentId);
+  return computer === undefined ? null : `${computer.folder}/${noteFile(projectId)}`;
+}
+
+/** The notes this window wrote, so that one is only written again when it changed. */
+const writtenNotes = new Map<string, string>();
+
+/** Tells the main chat what else goes on in its project. It reads the note when it needs to. */
+export async function writeNote(environmentId: EnvironmentId, view: ProjectView) {
+  const computer = connectedComputers().find((one) => one.environmentId === environmentId);
+  if (computer === undefined) return;
+  const file = noteFile(view.project.id);
+  const [key, note] = [`${environmentId} ${file}`, projectNote(view)];
+  if (writtenNotes.get(key) === note) return;
+  writtenNotes.set(key, note);
+  if (!(await writeText(computer, file, note))) writtenNotes.delete(key);
 }
 
 async function runRound() {
@@ -288,6 +335,9 @@ function start() {
     subscribeLocalStorageKey(ITEMS_KEY, syncSoon),
     subscribeLocalStorageKey(MARKS_KEY, syncSoon),
     subscribeLocalStorageKey(PAGES_KEY, syncSoon),
+    subscribeLocalStorageKey(PROJECTS_KEY, syncSoon),
+    subscribeLocalStorageKey(GOALS_KEY, syncSoon),
+    subscribeLocalStorageKey(PLACED_KEY, syncSoon),
     // A computer that connects later may be the home.
     appAtomRegistry.subscribe(environmentPresentations.presentationsAtom, syncSoon),
   ];

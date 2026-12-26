@@ -135,7 +135,7 @@ export async function readSlack(constella, channels, nowMs) {
 
 const ISSUE = `
   identifier title url description priority updatedAt
-  creator { id name } assignee { id } state { type }
+  creator { id name } assignee { id } state { type } project { name }
   attachments(first: 20) { nodes { url } }`;
 const ISSUES = `query Work($since: DateTimeOrDuration!) {
   viewer {

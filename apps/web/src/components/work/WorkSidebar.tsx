@@ -1,18 +1,31 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useMatches, useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
-import { InfoIcon, ListIcon, SearchIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { T, useGT, useMessages, Var } from "gt-react";
+import {
+  AlarmClockIcon,
+  CheckIcon,
+  ClockIcon,
+  EllipsisIcon,
+  InboxIcon,
+  ListIcon,
+  MessageSquareIcon,
+  PlusIcon,
+  SearchIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useShownThreadRouteTarget } from "~/hooks/useShownThreadRouteTarget";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { cn } from "~/lib/utils";
-import { useQuietThreadShells } from "~/state/entities";
-import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
+import { formatUpcomingTimestamp } from "~/timestampFormat";
+import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
+import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Separator } from "../ui/separator";
 import {
   SidebarContent,
@@ -23,47 +36,44 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
-import { useTaskKeys } from "./useTaskKeys";
+import { draggedTask, isTaskDrag } from "./dragTask";
 import { IncomingStatus } from "./IncomingStatus";
-import { AgentMark, AgentMarks, StageMark } from "./StageMark";
-import { TaskMark } from "./TaskSource";
-import type { Stage } from "./taskPage";
-import { useMachineName, useWorkActions, useWorkList } from "./useWork";
+import { projectOfChat, type ProjectView, type Work } from "./projects";
+import { SourceLogo, TaskMark } from "./TaskSource";
+import { useTaskKeys } from "./useTaskKeys";
+import { useMachineName, useWork, useWorkActions } from "./useWork";
+import { useWorkEffects } from "./useWorkEffects";
 import {
-  agentsOf,
-  agentStatus,
   allWorkTasks,
-  bigTasksByStage,
-  hasChat,
-  pruneMarks,
-  pruneWorkItems,
+  finishBlocker,
+  isUrgent,
   smallTasks,
-  startOfDayMs,
   taskOfThread,
+  taskSource,
+  unsentDraft,
   type WorkTask,
 } from "./work.logic";
-import { useIncoming, useIncomingMarks, useWorkItems } from "./workStore";
-import { STAGE_LABEL, useTaskNote } from "./workCopy";
+import { AGENT_LABEL, PRIORITY_LABEL, REASON_LABEL, useTaskNote } from "./workCopy";
+import { ProjectMark, RowMark } from "./WorkMarks";
+import { PrioritySub, SnoozeItems, TaskPlaceItems } from "./WorkMenus";
 import { WorkModeSwitch } from "./WorkModeSwitch";
 
-type Section = "needsYou" | "big" | "small" | "closed";
-
-/** The stages in the list, the furthest first. Backlog has a page, and Closed a section. */
-const OPEN_STAGES: ReadonlyArray<Stage> = ["validating", "implementing", "planning"];
+type Section = "needsYou" | "projects" | "small" | "snoozed";
 
 export function WorkSidebar() {
   const gt = useGT();
-  const { list, nowMs } = useWorkList();
-  const selectedKey = useSelectedTaskKey(list);
-  const onBacklog = useSearch({ strict: false, select: (search) => search.backlog === true });
+  const { list, projects, nowMs } = useWork();
+  const shown = useShown({ list, projects });
+  const go = useGo();
   const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { openNewProject } = useWorkActions();
   const [expanded, setExpanded] = useState<ReadonlySet<Section>>(
-    () => new Set<Section>(["needsYou", "big", "small"]),
+    () => new Set<Section>(["needsYou", "projects", "small"]),
   );
-  const stages = bigTasksByStage(list);
-  const bigCount = OPEN_STAGES.reduce((count, stage) => count + stages[stage].length, 0);
+  const urgentNew = list.new.filter(isUrgent);
   const small = smallTasks(list);
+  const listed = projects.filter(({ place }) => place === "open" || place === "finished");
+  const asleep = projects.filter(({ place }) => place === "snoozed");
   const sectionProps = (section: Section) => ({
     expanded: expanded.has(section),
     onToggle: () =>
@@ -73,32 +83,34 @@ export function WorkSidebar() {
         return next;
       }),
   });
-  usePruneItems(startOfDayMs(nowMs), nowMs);
-  useTaskKeys({
-    // A big task that needs the user is in the list twice; the keys stop there once.
-    tasks: [
-      ...new Set<WorkTask>([
-        ...(expanded.has("needsYou") ? list.needsYou : []),
-        ...(expanded.has("big") ? OPEN_STAGES.flatMap((stage) => stages[stage]) : []),
-        ...(expanded.has("small") ? small : []),
-        ...(expanded.has("closed") ? stages.closed : []),
-      ]),
-    ],
-    selectedKey,
-  });
-  const laterCount = list.backlog.length + list.held.length;
+  useWorkEffects({ list, projects }, nowMs);
+  const tasks = [
+    ...urgentNew,
+    ...(expanded.has("needsYou") ? list.needsYou : []),
+    ...(expanded.has("small") ? small : []),
+    ...(expanded.has("snoozed") ? list.held : []),
+  ];
+  useTaskKeys({ tasks, selectedKey: shown.taskKey });
+  const isTaskShown = tasks.some((task) => task.key === shown.taskKey);
+  const rows = (some: ReadonlyArray<WorkTask>, isSmall = false) => (
+    <SidebarMenu>
+      {some.map((task) => (
+        <TaskRow
+          key={task.key}
+          task={task}
+          projects={projects}
+          selected={task.key === shown.taskKey}
+          isSmall={isSmall}
+        />
+      ))}
+    </SidebarMenu>
+  );
 
   return (
     <>
       <SidebarChromeHeader isElectron={isElectron} />
       <WorkModeSwitch>
-        <SidebarHeaderIconButton
-          label={gt`Search`}
-          onClick={() => {
-            if (isMobile) setOpenMobile(false);
-            openCommandPalette();
-          }}
-        >
+        <SidebarHeaderIconButton label={gt`Search`} onClick={() => go(openCommandPalette)}>
           <SearchIcon />
         </SidebarHeaderIconButton>
       </WorkModeSwitch>
@@ -112,37 +124,96 @@ export function WorkSidebar() {
       >
         <SidebarGroup className="flex-1">
           <div className="flex flex-col gap-3">
+            <div>
+              <SidebarMenuButton
+                isActive={shown.isNew && !isTaskShown}
+                onClick={() => go(() => navigate({ to: "/work", search: {} }))}
+              >
+                <InboxIcon aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-sidebar-foreground">
+                  <T>New</T>
+                </span>
+                {list.new.length === 0 ? null : (
+                  <span className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-primary px-1.5 text-xs font-medium tabular-nums text-primary-foreground">
+                    {list.new.length}
+                  </span>
+                )}
+              </SidebarMenuButton>
+              {rows(urgentNew)}
+            </div>
+            {list.needsYou.length === 0 ? null : (
+              <TaskSection
+                label={<T>Needs you</T>}
+                count={list.needsYou.length}
+                {...sectionProps("needsYou")}
+              >
+                {rows(list.needsYou)}
+              </TaskSection>
+            )}
             <TaskSection
-              label={<T>Needs you</T>}
-              count={list.needsYou.length}
-              {...sectionProps("needsYou")}
-            >
-              <TaskRows tasks={list.needsYou} selectedKey={selectedKey} />
-            </TaskSection>
-            <TaskSection label={<T>Big tasks</T>} count={bigCount} {...sectionProps("big")}>
-              {OPEN_STAGES.map((stage) => (
-                <StageRows
-                  key={stage}
-                  stage={stage}
-                  tasks={stages[stage]}
-                  selectedKey={selectedKey}
-                />
-              ))}
-            </TaskSection>
-            <TaskSection label={<T>Small tasks</T>} count={small.length} {...sectionProps("small")}>
-              <TaskRows tasks={small} selectedKey={selectedKey} />
-            </TaskSection>
-            <TaskSection
-              label={<T>Closed</T>}
-              count={stages.closed.length}
-              {...sectionProps("closed")}
+              label={<T>Projects</T>}
+              count={listed.length}
+              {...sectionProps("projects")}
             >
               <SidebarMenu>
-                {stages.closed.map((task) => (
-                  <BigRow key={task.key} task={task} selected={task.key === selectedKey} />
+                {listed.map((view) => (
+                  <ProjectRow
+                    key={view.project.id}
+                    view={view}
+                    list={list}
+                    selected={view.project.id === shown.projectId && !isTaskShown}
+                  />
                 ))}
+                <SidebarMenuItem>
+                  <TaskDrop list={list} onDrop={(task) => go(() => openNewProject(task))}>
+                    <SidebarMenuButton
+                      isActive={shown.isNewProject}
+                      onClick={() => go(() => openNewProject())}
+                    >
+                      <PlusIcon aria-hidden />
+                      <span className="truncate">
+                        <T>New project</T>
+                      </span>
+                    </SidebarMenuButton>
+                  </TaskDrop>
+                </SidebarMenuItem>
               </SidebarMenu>
             </TaskSection>
+            {small.length === 0 ? null : (
+              <TaskSection
+                label={<T>Small tasks</T>}
+                count={small.length}
+                {...sectionProps("small")}
+              >
+                {rows(small, true)}
+              </TaskSection>
+            )}
+            {asleep.length + list.held.length === 0 ? null : (
+              <TaskSection
+                label={<T>Snoozed</T>}
+                count={asleep.length + list.held.length}
+                {...sectionProps("snoozed")}
+              >
+                <SidebarMenu>
+                  {asleep.map((view) => (
+                    <SleepingProjectRow
+                      key={view.project.id}
+                      view={view}
+                      nowMs={nowMs}
+                      selected={view.project.id === shown.projectId}
+                    />
+                  ))}
+                  {list.held.map((task) => (
+                    <SleepingTaskRow
+                      key={task.key}
+                      task={task}
+                      nowMs={nowMs}
+                      selected={task.key === shown.taskKey}
+                    />
+                  ))}
+                </SidebarMenu>
+              </TaskSection>
+            )}
           </div>
         </SidebarGroup>
       </SidebarContent>
@@ -150,17 +221,14 @@ export function WorkSidebar() {
       <SidebarGroup className="shrink-0">
         <IncomingStatus />
         <SidebarMenuButton
-          isActive={onBacklog || (selectedKey !== null && isLater(list, selectedKey))}
-          onClick={() => {
-            if (isMobile) setOpenMobile(false);
-            void navigate({ to: "/work", search: { backlog: true } });
-          }}
+          isActive={shown.isBacklog || list.backlog.some((task) => task.key === shown.taskKey)}
+          onClick={() => go(() => navigate({ to: "/work", search: { backlog: true } }))}
         >
           <ListIcon aria-hidden />
           <span className="min-w-0 flex-1 truncate">
             <T>Backlog</T>
           </span>
-          <span className="tabular-nums">{laterCount}</span>
+          <span className="tabular-nums">{list.backlog.length}</span>
         </SidebarMenuButton>
       </SidebarGroup>
       <SidebarChromeFooter isElectron={isElectron} />
@@ -168,53 +236,64 @@ export function WorkSidebar() {
   );
 }
 
-type List = ReturnType<typeof useWorkList>["list"];
+/** Opens something, and puts the list away first where it covers the page. */
+function useGo() {
+  const { isMobile, setOpenMobile } = useSidebar();
+  return (open: () => unknown) => {
+    if (isMobile) setOpenMobile(false);
+    void open();
+  };
+}
 
-const isLater = (list: List, key: string) =>
-  [...list.backlog, ...list.held].some((task) => task.key === key);
+interface Shown {
+  readonly taskKey: string | null;
+  readonly projectId: string | null;
+  readonly isNew: boolean;
+  readonly isNewProject: boolean;
+  readonly isBacklog: boolean;
+}
 
-/** The task on screen, whether its own page or one of its chats is open. */
-function useSelectedTaskKey(list: List): string | null {
+/** What is on screen, whether its own page or one of its chats is open. */
+function useShown(work: Work): Shown {
   const onWorkPage = useMatches({
     select: (matches) => matches.some((match) => match.pathname === "/work"),
   });
-  const pageKey = useSearch({ strict: false, select: (search) => search.task ?? null });
+  const search = useSearch({ strict: false });
   const { shownTarget } = useShownThreadRouteTarget();
-  if (onWorkPage) return pageKey === null ? null : (taskOfThread(list, pageKey)?.key ?? pageKey);
+  const none = {
+    taskKey: null,
+    projectId: null,
+    isNew: false,
+    isNewProject: false,
+    isBacklog: false,
+  };
+  if (onWorkPage) {
+    const key = search.task ?? search.open ?? null;
+    const task = key === null ? null : taskOfThread(work.list, key);
+    const isOther = [search.task, search.project, search.newProject, search.backlog, search.board];
+    return {
+      taskKey: task?.key ?? key,
+      projectId: search.project ?? task?.project?.id ?? null,
+      isNew: isOther.every((value) => value === undefined),
+      isNewProject: search.newProject !== undefined,
+      isBacklog: search.backlog === true,
+    };
+  }
   if (shownTarget?.kind === "server") {
-    return taskOfThread(list, scopedThreadKey(shownTarget.threadRef))?.key ?? null;
+    const key = scopedThreadKey(shownTarget.threadRef);
+    const task = taskOfThread(work.list, key);
+    const project = projectOfChat(work, key)?.project.id ?? task?.project?.id ?? null;
+    return { ...none, taskKey: task?.key ?? null, projectId: project };
   }
   if (shownTarget?.kind === "draft") {
-    const task = allWorkTasks(list).find(
-      (candidate) =>
-        (candidate.kind === "item"
-          ? candidate.item.draft
-          : candidate.kind === "incoming"
-            ? candidate.mark?.draft
-            : null
-        )?.draftId === shownTarget.draftId,
+    const { draftId } = shownTarget;
+    const task = allWorkTasks(work.list).find(
+      (candidate) => unsentDraft(candidate)?.draftId === draftId,
     );
-    return task?.key ?? null;
+    const view = work.projects.find(({ project }) => project.main?.draftId === draftId);
+    return { ...none, taskKey: task?.key ?? null, projectId: view?.project.id ?? null };
   }
-  return null;
-}
-
-function usePruneItems(dayStartMs: number, nowMs: number) {
-  const threads = useQuietThreadShells();
-  const [items, setItems] = useWorkItems();
-  const [marks, setMarks] = useIncomingMarks();
-  const incoming = useIncoming().answer?.items;
-  const stale =
-    pruneWorkItems(items, threads, dayStartMs, nowMs) !== items ||
-    (incoming !== undefined && pruneMarks(marks, incoming, nowMs) !== marks);
-  const prune = useEffectEvent(() => {
-    setItems((current) => pruneWorkItems(current, threads, dayStartMs, nowMs));
-    if (incoming !== undefined) setMarks((current) => pruneMarks(current, incoming, nowMs));
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops sent and finished tasks from localStorage once the server lists their chat
-  useEffect(() => {
-    if (stale) prune();
-  }, [stale]);
+  return none;
 }
 
 function AddTask() {
@@ -277,7 +356,6 @@ function TaskSection(props: {
   readonly onToggle: () => void;
   readonly children: ReactNode;
 }) {
-  if (props.count === 0) return null;
   return (
     <section>
       <CollapsibleSectionHeader
@@ -292,148 +370,389 @@ function TaskSection(props: {
   );
 }
 
-function TaskRows(props: {
-  readonly tasks: ReadonlyArray<WorkTask>;
-  readonly selectedKey: string | null;
-}) {
+/** The end of a row: its mark, or room for `buttons` buttons while they show. */
+function RowEnd(props: { readonly buttons: 1 | 2 | 3; readonly children?: ReactNode }) {
   return (
-    <SidebarMenu>
-      {props.tasks.map((task) => (
-        <TaskRow key={task.key} task={task} selected={task.key === props.selectedKey} />
-      ))}
-    </SidebarMenu>
+    <>
+      <span className="flex shrink-0 group-focus-within/menu-item:hidden group-hover/menu-item:hidden group-has-data-popup-open/menu-item:hidden empty:hidden not-pointer-fine:me-6">
+        {props.children}
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          "hidden shrink-0 group-focus-within/menu-item:block group-hover/menu-item:block group-has-data-popup-open/menu-item:block not-pointer-fine:hidden!",
+          { 1: "w-5", 2: "w-11", 3: "w-17" }[props.buttons],
+        )}
+      />
+    </>
   );
 }
 
-function StageRows(props: {
-  readonly stage: Stage;
-  readonly tasks: ReadonlyArray<BigWorkTask>;
-  readonly selectedKey: string | null;
-}) {
-  const m = useMessages();
-  if (props.tasks.length === 0) return null;
+function RowButtons({ children }: { readonly children: ReactNode }) {
   return (
-    <div>
-      <h3 className="px-2 pt-1.5 pb-1 text-xs text-sidebar-muted-foreground">
-        {m(STAGE_LABEL[props.stage])}
-      </h3>
-      <SidebarMenu>
-        {props.tasks.map((task) => (
-          <BigRow key={task.key} task={task} selected={task.key === props.selectedKey} />
-        ))}
-      </SidebarMenu>
+    <div className="absolute inset-y-0 end-0.5 flex items-center opacity-0 group-hover/menu-item:opacity-100 focus-within:opacity-100 has-data-popup-open:opacity-100 not-pointer-fine:opacity-100">
+      {children}
     </div>
   );
 }
 
-type BigWorkTask = ReturnType<typeof bigTasksByStage>[Stage][number];
+/** A small button at the end of a row. Without a mouse only the menu is there. */
+const rowButton = "size-6 [&>svg]:size-3.5";
+const mouseButton = `${rowButton} not-pointer-fine:hidden`;
 
-/** A big task opens its page. Its agents are below it while it is the one on screen. */
-function BigRow({ task, selected }: { readonly task: BigWorkTask; readonly selected: boolean }) {
-  const { isMobile, setOpenMobile } = useSidebar();
-  const { openDetails, openSession } = useWorkActions();
-  const { shownTarget } = useShownThreadRouteTarget();
-  const shownKey = shownTarget?.kind === "server" ? scopedThreadKey(shownTarget.threadRef) : null;
-  const go = (open: () => Promise<unknown>) => {
-    if (isMobile) setOpenMobile(false);
-    void open();
-  };
+function RowMenu(props: {
+  readonly label: string;
+  readonly tooltip: string;
+  readonly icon: ReactNode;
+  readonly disabled?: boolean;
+  readonly isMouseOnly?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <SidebarHeaderIconButton
+            label={props.label}
+            tooltip={props.tooltip}
+            className={props.isMouseOnly ? mouseButton : rowButton}
+            disabled={props.disabled}
+          />
+        }
+      >
+        {props.icon}
+      </MenuTrigger>
+      <MenuPopup align="start">{props.children}</MenuPopup>
+    </Menu>
+  );
+}
+
+/** Something new that is dragged from the page can be dropped here. */
+function TaskDrop(props: {
+  readonly list: Work["list"];
+  readonly onDrop: (task: WorkTask) => void;
+  readonly children: ReactNode;
+}) {
+  const [isOver, setIsOver] = useState(false);
+  return (
+    <div
+      className={cn("rounded-lg", isOver && "ring-2 ring-primary")}
+      onDragOver={(event) => {
+        if (!isTaskDrag(event)) return;
+        event.preventDefault();
+        setIsOver(true);
+      }}
+      onDragLeave={() => setIsOver(false)}
+      onDrop={(event) => {
+        setIsOver(false);
+        const task = draggedTask(event, props.list);
+        if (task === null) return;
+        event.preventDefault();
+        props.onDrop(task);
+      }}
+    >
+      {props.children}
+    </div>
+  );
+}
+
+function ProjectRow(props: {
+  readonly view: ProjectView;
+  readonly list: Work["list"];
+  readonly selected: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const go = useGo();
+  const actions = useWorkActions();
+  const { view } = props;
+  const { id, name } = view.project;
+  const isFinished = view.place === "finished";
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={selected} onClick={() => go(() => openDetails(task))}>
-        <span className="grid size-5 shrink-0 place-items-center">
-          <StageMark stage={task.big?.stage ?? "backlog"} />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-sidebar-foreground" dir="auto">
-          {task.title}
-        </span>
-        {task.kind === "thread" ? <AgentMarks task={task} /> : null}
-      </SidebarMenuButton>
-      {selected && task.kind === "thread" ? (
-        <ul className="ms-7 flex flex-col">
-          {agentsOf(task).map((session) => (
-            <li key={session.key}>
-              <SidebarMenuButton
-                size="sm"
-                aria-current={session.key === shownKey ? "page" : undefined}
-                onClick={() => go(() => openSession(session))}
-              >
-                <AgentMark status={agentStatus(session, task.chats.includes(session))} />
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate",
-                    session.key === shownKey && "text-sidebar-foreground",
-                  )}
-                  dir="auto"
-                >
-                  {session === task.main ? <T>Main chat</T> : session.thread.title}
-                </span>
-              </SidebarMenuButton>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <TaskDrop list={props.list} onDrop={(task) => void actions.addToProject(task, view.project)}>
+        <SidebarMenuButton
+          isActive={props.selected}
+          onClick={() => go(() => actions.openProject(id))}
+        >
+          <span className="grid size-5 shrink-0 place-items-center">
+            <ProjectMark />
+          </span>
+          <span
+            className={cn("min-w-0 flex-1 truncate", !isFinished && "text-sidebar-foreground")}
+            dir="auto"
+          >
+            {name}
+          </span>
+          <RowEnd buttons={3}>
+            <RowMark
+              mark={isFinished ? "done" : view.mark}
+              label={
+                isFinished
+                  ? m(AGENT_LABEL.done)
+                  : view.mark === null
+                    ? ""
+                    : m(AGENT_LABEL[view.mark])
+              }
+            />
+          </RowEnd>
+        </SidebarMenuButton>
+      </TaskDrop>
+      <RowButtons>
+        <RowMenu
+          label={gt`More for ${{ project: name }}`}
+          tooltip={gt`More`}
+          icon={<EllipsisIcon />}
+        >
+          <MenuItem onClick={() => go(() => actions.openMain(view))}>
+            <T>Open the main chat</T>
+          </MenuItem>
+          <PrioritySub
+            level={view.priority}
+            onPick={(level) => actions.setProjectPriority(id, level)}
+          />
+        </RowMenu>
+        <RowMenu
+          label={gt`Snooze ${{ project: name }}`}
+          tooltip={gt`Snooze`}
+          icon={<ClockIcon />}
+          isMouseOnly
+        >
+          <SnoozeItems
+            onSnooze={(until) => actions.snoozeProject(id, until)}
+            onSomethingNew={() => actions.snoozeProject(id, null)}
+          />
+        </RowMenu>
+        <SidebarHeaderIconButton
+          label={gt`Close ${{ project: name }}`}
+          tooltip={gt`Close this project`}
+          className={mouseButton}
+          onClick={() => actions.closeProject(view)}
+        >
+          <CheckIcon />
+        </SidebarHeaderIconButton>
+      </RowButtons>
     </SidebarMenuItem>
   );
 }
 
-function TaskRow({ task, selected }: { readonly task: WorkTask; readonly selected: boolean }) {
+function TaskRow(props: {
+  readonly task: WorkTask;
+  readonly projects: ReadonlyArray<ProjectView>;
+  readonly selected: boolean;
+  /** A small task has one line. What it waits for is a mark at its end. */
+  readonly isSmall: boolean;
+}) {
+  const { task, isSmall } = props;
   const gt = useGT();
-  const { isMobile, setOpenMobile } = useSidebar();
-  const { openDetails, openTask, startIncoming, startItem } = useWorkActions();
+  const m = useMessages();
+  const go = useGo();
+  const actions = useWorkActions();
   const machineName = useMachineName();
   const machine = task.kind === "thread" ? machineName(task.main) : null;
-  const reason = useTaskNote(task);
-  const needsDetailsButton = hasChat(task);
+  const note = useTaskNote(task);
+  const isAsking = task.kind === "thread" && finishBlocker(task) === "asks";
+  // A main chat stays open with its project, so only what a person wrote can be done here.
+  const canFinish = task.project?.isMain !== true || task.reason === "message";
+  const isOpen = task.group !== "done";
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        size="lg"
-        isActive={selected}
-        onClick={() => {
-          if (isMobile) setOpenMobile(false);
-          void openTask(task);
-        }}
-        onDoubleClick={() => {
-          if (task.kind === "item") void startItem(task.item);
-          else if (task.kind === "incoming") void startIncoming(task);
-        }}
+        size={isSmall ? "default" : "lg"}
+        isActive={props.selected}
+        onClick={() => go(() => actions.openTask(task))}
       >
-        <TaskMark task={task} />
-        <span className={cn("flex min-w-0 flex-1 flex-col", needsDetailsButton && "pe-7")}>
-          <span className="truncate text-sidebar-foreground" dir="auto">
+        {isSmall ? <SmallMark task={task} /> : <TaskMark task={task} />}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={cn("truncate", isOpen && "text-sidebar-foreground")} dir="auto">
             {task.title}
           </span>
-          <span
-            className={cn(
-              "flex items-center gap-1 text-xs font-normal",
-              task.reason === "failed" && "text-destructive-foreground",
-            )}
-          >
-            {task.big === null ? null : <StageMark stage={task.big.stage} className="size-3" />}
-            <span className="truncate">{machine === null ? reason : `${machine} · ${reason}`}</span>
-          </span>
-        </span>
-      </SidebarMenuButton>
-      {needsDetailsButton ? (
-        <div
-          className={cn(
-            "absolute inset-y-0 end-1 flex items-center focus-within:opacity-100 group-hover/menu-item:opacity-100 not-pointer-fine:opacity-100",
-            !selected && "opacity-0",
+          {isSmall ? null : (
+            <span
+              className={cn(
+                "truncate text-xs font-normal",
+                task.reason === "failed" && "text-destructive-foreground",
+              )}
+            >
+              {isUrgent(task) ? (
+                <>
+                  <span className="font-medium text-destructive-foreground">
+                    {m(PRIORITY_LABEL.urgent)}
+                  </span>
+                  {" · "}
+                </>
+              ) : null}
+              {machine === null ? note : `${machine} · ${note}`}
+            </span>
           )}
+        </span>
+        <RowEnd buttons={isOpen && task.kind !== "item" ? (canFinish ? 3 : 2) : 1}>
+          {isSmall ? <SmallTaskMark task={task} /> : null}
+        </RowEnd>
+      </SidebarMenuButton>
+      <RowButtons>
+        <RowMenu
+          label={gt`More for ${{ task: task.title }}`}
+          tooltip={gt`More`}
+          icon={<EllipsisIcon />}
         >
+          <MenuItem onClick={() => go(() => actions.openDetails(task))}>
+            <T>Details</T>
+          </MenuItem>
+          <TaskPlaceItems task={task} projects={props.projects} />
+        </RowMenu>
+        {task.kind === "item" || !isOpen ? null : (
+          <RowMenu
+            label={gt`Snooze ${{ task: task.title }}`}
+            tooltip={isAsking ? gt`Answer the agent first` : gt`Snooze`}
+            icon={<ClockIcon />}
+            disabled={isAsking}
+            isMouseOnly
+          >
+            <SnoozeItems
+              environmentId={task.kind === "thread" ? task.main.thread.environmentId : undefined}
+              onSnooze={(until) => void actions.snooze(task, until)}
+            />
+          </RowMenu>
+        )}
+        {canFinish && isOpen ? (
           <SidebarHeaderIconButton
-            label={gt`Details of ${{ task: task.title }}`}
-            tooltip={gt`Details of this task`}
+            label={gt`Mark ${{ task: task.title }} done`}
+            tooltip={isAsking ? gt`Answer the agent first` : gt`Done`}
+            className={mouseButton}
+            aria-disabled={isAsking}
             onClick={() => {
-              if (isMobile) setOpenMobile(false);
-              void openDetails(task);
+              if (!isAsking) void actions.finishTask(task);
             }}
           >
-            <InfoIcon />
+            <CheckIcon />
           </SidebarHeaderIconButton>
-        </div>
-      ) : null}
+        ) : null}
+      </RowButtons>
     </SidebarMenuItem>
+  );
+}
+
+function SmallMark({ task }: { readonly task: WorkTask }) {
+  const source = taskSource(task);
+  return (
+    <span className="grid size-5 shrink-0 place-items-center">
+      {source === null ? (
+        <MessageSquareIcon aria-hidden className="size-4" />
+      ) : (
+        <SourceLogo source={source} isNamed />
+      )}
+    </span>
+  );
+}
+
+function SmallTaskMark({ task }: { readonly task: WorkTask }) {
+  const m = useMessages();
+  const label = m(REASON_LABEL[task.reason]);
+  const state = task.reason === "pullRequest" ? "open" : task.reason === "merged" ? "merged" : null;
+  const pullRequest = state === null ? null : PULL_REQUEST_STATE_PRESENTATION[state];
+  return pullRequest !== null ? (
+    <pullRequest.Icon
+      role="img"
+      aria-label={label}
+      className={cn("size-3.5", pullRequest.toneClassName)}
+    />
+  ) : (
+    <RowMark
+      mark={task.group === "running" ? "working" : task.group === "done" ? "done" : null}
+      label={label}
+    />
+  );
+}
+
+function SleepingRow(props: {
+  readonly icon: ReactNode;
+  readonly name: string;
+  readonly until: string | null;
+  readonly nowMs: number;
+  readonly selected: boolean;
+  readonly onOpen: () => void;
+  readonly onWake: () => void;
+}) {
+  const gt = useGT();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton size="lg" isActive={props.selected} onClick={props.onOpen}>
+        {props.icon}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate" dir="auto">
+            {props.name}
+          </span>
+          <span className="truncate text-xs font-normal">
+            {props.until === null ? (
+              <T>Until something new comes in</T>
+            ) : (
+              <T>
+                Back <Var>{formatUpcomingTimestamp(props.until, timestampFormat, props.nowMs)}</Var>
+              </T>
+            )}
+          </span>
+        </span>
+        <RowEnd buttons={1} />
+      </SidebarMenuButton>
+      <RowButtons>
+        <SidebarHeaderIconButton
+          label={gt`Bring back ${{ name: props.name }}`}
+          tooltip={gt`Bring back now`}
+          className={rowButton}
+          onClick={props.onWake}
+        >
+          <AlarmClockIcon />
+        </SidebarHeaderIconButton>
+      </RowButtons>
+    </SidebarMenuItem>
+  );
+}
+
+function SleepingProjectRow(props: {
+  readonly view: ProjectView;
+  readonly nowMs: number;
+  readonly selected: boolean;
+}) {
+  const go = useGo();
+  const { openProject, wakeProject } = useWorkActions();
+  const { id, name, snoozed } = props.view.project;
+  return (
+    <SleepingRow
+      icon={
+        <span className="grid size-5 shrink-0 place-items-center">
+          <ProjectMark />
+        </span>
+      }
+      name={name}
+      until={snoozed?.until ?? null}
+      nowMs={props.nowMs}
+      selected={props.selected}
+      onOpen={() => go(() => openProject(id))}
+      onWake={() => wakeProject(id)}
+    />
+  );
+}
+
+function SleepingTaskRow(props: {
+  readonly task: WorkTask;
+  readonly nowMs: number;
+  readonly selected: boolean;
+}) {
+  const go = useGo();
+  const { bringBack, openDetails, openIncoming } = useWorkActions();
+  const { task } = props;
+  if (task.kind === "item") return null;
+  return (
+    <SleepingRow
+      icon={<SmallMark task={task} />}
+      name={task.title}
+      until={task.kind === "thread" ? task.main.thread.snoozedUntil : (task.mark?.until ?? null)}
+      nowMs={props.nowMs}
+      selected={props.selected}
+      onOpen={() => go(() => openDetails(task))}
+      onWake={() => (task.kind === "thread" ? void bringBack(task) : openIncoming(task.item))}
+    />
   );
 }

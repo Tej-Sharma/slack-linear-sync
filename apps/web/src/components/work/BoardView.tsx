@@ -1,53 +1,63 @@
-import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { T, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
+import type { ReactNode } from "react";
 
-import { AgentMark, StageMark } from "./StageMark";
-import { SourceLogo } from "./TaskSource";
-import { STAGES, type Stage } from "./taskPage";
+import { doneCount, type ProjectView } from "./projects";
 import { useWorkActions } from "./useWork";
-import {
-  agentsOf,
-  agentStatus,
-  bigTasksByStage,
-  isUrgent,
-  taskSource,
-  type IncomingTask,
-  type ThreadTask,
-  type WorkList,
-} from "./work.logic";
-import { STAGE_LABEL } from "./workCopy";
+import { GoalBar, PriorityMark, ProjectMark } from "./WorkMarks";
 
-/** The big tasks in columns, one for each stage. */
-export function BoardView({ list }: { readonly list: WorkList }) {
-  const stages = bigTasksByStage(list);
+type ColumnName = "planned" | "working" | "done";
+
+/** A project stands in Working from its first agent until its last goal is done. */
+function columnOf({ place, main, goals, project }: ProjectView): ColumnName {
+  if (place === "finished" || place === "away" || project.closedAt !== null) return "done";
+  const isStarted = main !== null || goals.some(({ status }) => status !== "open");
+  return isStarted ? "working" : "planned";
+}
+
+/** Every project in one of three columns. It moves by itself. */
+export function BoardView({ projects }: { readonly projects: ReadonlyArray<ProjectView> }) {
+  const inColumn = (name: ColumnName) => projects.filter((view) => columnOf(view) === name);
   return (
-    <div
-      className="flex flex-col gap-3 p-4 md:h-full md:flex-row md:overflow-x-auto"
-      data-swipe-columns=""
-    >
-      {STAGES.map((stage) => (
-        <Column key={stage} stage={stage} tasks={stages[stage]} />
-      ))}
+    <div className="flex flex-col gap-5 p-5 md:h-full">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">
+          <T>Board</T>
+        </h1>
+        <p className="text-base text-muted-foreground">
+          <T>
+            A project moves by itself. Its first chat moves it to Working, its last finished goal to
+            Done.
+          </T>
+        </p>
+      </header>
+      <div
+        className="flex flex-col gap-3 md:min-h-0 md:flex-1 md:flex-row md:items-start"
+        data-swipe-columns=""
+      >
+        <Column title={<T>Planned</T>} projects={inColumn("planned")} />
+        <Column title={<T>Working</T>} projects={inColumn("working")} />
+        <Column title={<T>Done</T>} projects={inColumn("done")} />
+      </div>
     </div>
   );
 }
 
 function Column(props: {
-  readonly stage: Stage;
-  readonly tasks: ReadonlyArray<ThreadTask | IncomingTask>;
+  readonly title: ReactNode;
+  readonly projects: ReadonlyArray<ProjectView>;
 }) {
-  const m = useMessages();
   return (
-    <section className="flex flex-col rounded-2xl bg-muted/40 md:min-h-0 md:min-w-44 md:flex-1 md:basis-0">
-      <h2 className="flex items-center gap-2 px-3 py-2.5 text-sm font-medium">
-        <StageMark stage={props.stage} />
-        {m(STAGE_LABEL[props.stage])}
-        <span className="font-normal tabular-nums text-muted-foreground">{props.tasks.length}</span>
+    <section className="flex flex-col rounded-2xl bg-foreground/4 md:max-h-full md:min-w-0 md:flex-1 md:basis-0">
+      <h2 className="flex items-center justify-between gap-2 px-4 py-3 text-sm font-semibold">
+        {props.title}
+        <span className="font-normal tabular-nums text-muted-foreground">
+          {props.projects.length}
+        </span>
       </h2>
-      {props.tasks.length === 0 ? null : (
+      {props.projects.length === 0 ? null : (
         <ul className="flex flex-col gap-2 px-2 pb-2 md:min-h-0 md:overflow-y-auto">
-          {props.tasks.map((task) => (
-            <Card key={task.key} task={task} />
+          {props.projects.map((view) => (
+            <Card key={view.project.id} view={view} />
           ))}
         </ul>
       )}
@@ -55,83 +65,64 @@ function Column(props: {
   );
 }
 
-const AGENTS_SHOWN = 5;
-
-function Card({ task }: { readonly task: ThreadTask | IncomingTask }) {
-  const { openDetails, openSession } = useWorkActions();
-  const source = taskSource(task);
-  const agents = task.kind === "thread" ? agentsOf(task) : [];
+function Card({ view }: { readonly view: ProjectView }) {
+  const gt = useGT();
+  const { openProject } = useWorkActions();
+  const { project, goals, priority } = view;
+  const done = doneCount(goals);
   return (
-    <li className="shrink-0 overflow-hidden rounded-xl border bg-card">
+    <li className="shrink-0">
       <button
         type="button"
-        onClick={() => void openDetails(task)}
-        className="flex w-full cursor-pointer flex-col gap-2 px-3 py-2.5 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={() => void openProject(project.id)}
+        className="flex w-full cursor-pointer flex-col gap-2 rounded-xl border bg-card px-3.5 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span className="line-clamp-3 text-sm font-medium wrap-anywhere" dir="auto">
-          {task.title}
+        <span className="flex items-center gap-2">
+          <ProjectMark className="text-primary" />
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold" dir="auto">
+            {project.name}
+          </span>
+          {priority === null ? null : (
+            <PriorityMark level={priority} isNamed className="text-muted-foreground" />
+          )}
         </span>
-        <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground empty:hidden">
-          {source === null ? null : <SourceLogo source={source} isNamed className="size-3.5" />}
-          {isUrgent(task) ? (
-            <span className="font-medium text-warning-foreground">
-              <T>Urgent</T>
-            </span>
-          ) : null}
-          {refsOf(task).map((ref) => (
-            <span key={ref} className="rounded-md bg-muted px-1.5 py-0.5 tabular-nums">
-              {ref}
-            </span>
-          ))}
+        <span className="line-clamp-2 text-sm text-muted-foreground empty:hidden" dir="auto">
+          <CardNote view={view} />
         </span>
+        {goals.length === 0 ? null : (
+          <span className="flex items-center gap-2.5 text-xs tabular-nums text-muted-foreground">
+            <GoalBar done={done} count={goals.length} />
+            {gt`${{ done }} of ${{ count: goals.length }}`}
+          </span>
+        )}
       </button>
-      {agents.length === 0 ? null : (
-        <ul className="border-t py-1">
-          {agents.slice(0, AGENTS_SHOWN).map((session) => (
-            <li key={session.key}>
-              <button
-                type="button"
-                onClick={() => void openSession(session)}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <AgentMark
-                  status={agentStatus(
-                    session,
-                    task.kind === "thread" && task.chats.includes(session),
-                  )}
-                />
-                <span className="truncate" dir="auto">
-                  {task.kind === "thread" && session === task.main ? (
-                    <T>Main chat</T>
-                  ) : (
-                    session.thread.title
-                  )}
-                </span>
-              </button>
-            </li>
-          ))}
-          {agents.length > AGENTS_SHOWN ? (
-            <li className="ps-8.5 pe-3 pb-1 text-xs tabular-nums text-muted-foreground">
-              +{agents.length - AGENTS_SHOWN}
-            </li>
-          ) : null}
-        </ul>
-      )}
     </li>
   );
 }
 
-const REFS_SHOWN = 3;
-
-/** The ticket and the pull requests of a task, the open ones first. */
-function refsOf(task: ThreadTask | IncomingTask): ReadonlyArray<string> {
-  const ticket = task.big?.ticket == null ? [] : [task.big.ticket];
-  if (task.kind === "incoming") return ticket;
-  const links = agentsOf(task)
-    .flatMap(({ thread }) => visibleThreadPullRequests(thread.pullRequests))
-    .toSorted(
-      (left, right) =>
-        Number(right.snapshot?.state === "open") - Number(left.snapshot?.state === "open"),
-    );
-  return [...new Set([...ticket, ...links.map((link) => `#${link.number}`)])].slice(0, REFS_SHOWN);
+/** Who waits and who works, or what the project is for when nothing happens in it. */
+function CardNote({ view }: { readonly view: ProjectView }) {
+  const gt = useGT();
+  const { place, goals, project, mark } = view;
+  if (place === "snoozed") return <T>Snoozed</T>;
+  if (project.closedAt !== null && place !== "open") return <T>Closed</T>;
+  const waiting = goals.filter(({ status }) => status === "needsYou").length;
+  const working = goals.filter(({ status }) => status === "working").length;
+  const parts = [
+    waiting === 0
+      ? mark === "needsYou"
+        ? gt`Needs you`
+        : null
+      : waiting === 1
+        ? gt`1 goal needs you`
+        : gt`${{ count: waiting }} goals need you`,
+    working === 0
+      ? mark === "working"
+        ? gt`Working`
+        : null
+      : working === 1
+        ? gt`1 agent works`
+        : gt`${{ count: working }} agents work`,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? project.about : parts.join(", ");
 }

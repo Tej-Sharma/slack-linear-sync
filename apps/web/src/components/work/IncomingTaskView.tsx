@@ -10,23 +10,26 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
-import { StageLine, TaskPageCard } from "./BigTask";
 import { SourceLogo, TaskHeader } from "./TaskSource";
+import type { ProjectView } from "./projects";
 import { useWorkActions } from "./useWork";
 import {
   searchAfterTask,
   type IncomingEntry,
+  messagesOf,
   type IncomingItem,
   type IncomingTask,
   type WorkList,
 } from "./work.logic";
 import { useTaskNote, WorkDot } from "./workCopy";
+import { PriorityButton, TaskPlaceMenu } from "./WorkMenus";
 
 type Part = IncomingItem["parts"][number];
 
 export function IncomingTaskView(props: {
   readonly task: IncomingTask;
   readonly list: WorkList;
+  readonly projects: ReadonlyArray<ProjectView>;
   readonly nowMs: number;
 }) {
   const { task, list } = props;
@@ -48,15 +51,23 @@ export function IncomingTaskView(props: {
   };
 
   return (
-    <WorkspacePageContainer>
-      <TaskHeader task={task}>
+    <WorkspacePageContainer className="max-w-3xl">
+      <TaskHeader
+        task={task}
+        aside={
+          <PriorityButton
+            level={task.priority}
+            onPick={(level) => actions.setPriority(task, level)}
+          />
+        }
+      >
         <p className="flex items-center gap-2 text-base text-muted-foreground">
           <WorkDot task={task} />
           <span>
             {note}
             {" · "}
             <RelativeTime timestamp={item.at} />
-            {item.urgent && task.group !== "needsYou" ? (
+            {task.priority === "urgent" && task.group !== "needsYou" ? (
               <>
                 {" · "}
                 <T>Urgent</T>
@@ -82,19 +93,6 @@ export function IncomingTaskView(props: {
         )}
       </TaskHeader>
 
-      {task.big === null ? null : (
-        <>
-          <StageLine
-            big={task.big}
-            // The stages in between need an agent, and starting one is the button below.
-            disabled={(stage) => stage !== "backlog" && stage !== "closed"}
-            onPick={(stage) =>
-              stage === "closed" ? putAway(actions.finishIncoming) : actions.openIncoming(item)
-            }
-          />
-          <TaskPageCard task={task} />
-        </>
-      )}
       {isAway ? (
         <div>
           <Button variant="outline" onClick={() => actions.openIncoming(item)}>
@@ -148,7 +146,7 @@ export function IncomingTaskView(props: {
               {isOpened ? <T>Open chat</T> : <T>Start a session</T>}
             </Button>
             <Button variant="outline" onClick={() => putAway(actions.holdIncoming)}>
-              <T>Hold until tomorrow, 9 AM</T>
+              <T>Snooze until tomorrow, 9 AM</T>
             </Button>
             {task.group === "backlog" ? null : (
               <Button variant="outline" onClick={() => putAway(actions.backlogIncoming)}>
@@ -158,6 +156,7 @@ export function IncomingTaskView(props: {
             <Button variant="outline" onClick={() => putAway(actions.finishIncoming)}>
               <T>Done</T>
             </Button>
+            <TaskPlaceMenu task={task} projects={props.projects} />
           </div>
           <p className="text-sm text-muted-foreground">
             <T>
@@ -198,9 +197,10 @@ function BriefPart(props: {
   );
 }
 
-function PartText({ part }: { readonly part: Part }) {
+/** One message, ticket or pull request, with a link to where it is. */
+export function PartText({ part }: { readonly part: Part }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
       <a
         href={part.url}
         target="_blank"
@@ -211,12 +211,24 @@ function PartText({ part }: { readonly part: Part }) {
         {part.name}
         <ExternalLinkIcon aria-hidden className="size-3.5 text-muted-foreground" />
       </a>
-      <p
-        className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap text-muted-foreground wrap-anywhere"
-        dir="auto"
-      >
-        {part.text}
-      </p>
+      {part.source === "slack" ? (
+        <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+          {messagesOf(part.text).map(({ from, text }, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- a message has no id, and the list is only read
+            <li key={index} className="text-sm wrap-anywhere" dir="auto">
+              {from === null ? null : <span className="font-medium">{from} </span>}
+              <span className="whitespace-pre-wrap text-foreground/85">{text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p
+          className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap text-foreground/85 wrap-anywhere"
+          dir="auto"
+        >
+          {part.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -247,7 +259,7 @@ export function IncomingOnTask({
                 </Button>
               ) : null}
               <Button size="sm" variant="ghost" onClick={() => splitIncoming(item)}>
-                <T>Not about this task</T>
+                <T>Not about this</T>
               </Button>
             </div>
           </li>

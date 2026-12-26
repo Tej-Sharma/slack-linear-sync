@@ -35,7 +35,7 @@ export async function writePrivate(path, value) {
 
 /**
  * `sources`: which of slack, linear and github are read. `channels`: Slack channels where every
- * message counts. `urgency`: whether Claude on this Mac marks what is urgent.
+ * message counts. `urgency`: whether an agent on this Mac gives what comes in a priority.
  */
 export async function readSettings() {
   const saved = await readJson(SETTINGS, {});

@@ -152,7 +152,7 @@ function slackItem(conversation, { me, people, startMs }, directReplies, teams) 
     from: asker.person.name,
     where,
     needsYou: open.some(asks) && last.atMs > (startMs ?? 0) - BEFORE_START_MS,
-    urgent: false,
+    priority: null,
     at: new Date(last.atMs).toISOString(),
     parts: [
       {
@@ -183,6 +183,10 @@ export function refsIn(text, teams) {
   return [...new Set([...tickets, ...pulls])];
 }
 
+/** Linear's own numbers. 0 is "No priority". */
+const LINEAR_PRIORITIES = [null, "urgent", "high", "medium", "low"];
+const linearPriority = (issue) => LINEAR_PRIORITIES[issue.priority] ?? null;
+
 function linearItem(issue, viewerId) {
   return {
     id: `linear:${issue.identifier}`,
@@ -190,7 +194,8 @@ function linearItem(issue, viewerId) {
     from: issue.creator?.id === viewerId ? null : (issue.creator?.name ?? null),
     where: "Linear",
     needsYou: false,
-    urgent: issue.priority === 1,
+    priority: linearPriority(issue),
+    linearProject: issue.project?.name ?? null,
     at: issue.updatedAt,
     parts: [linearPart(issue)],
     refs: [issue.identifier],
@@ -215,7 +220,7 @@ function pullRequestItem(pull, wanted, nowMs, teams) {
     from: wanted === "review" ? pull.author.login : null,
     where: "GitHub",
     needsYou: fresh,
-    urgent: false,
+    priority: null,
     at: pull.updatedAt,
     parts: [
       {
@@ -305,7 +310,8 @@ export function buildIncoming({ slack, linear, github, previous = [], nowMs }) {
       if (issue !== undefined && !isTaken && isOpen(issue)) {
         items.delete(`linear:${issue.identifier}`);
         item.title = issue.title;
-        item.urgent = issue.priority === 1;
+        item.priority = linearPriority(issue);
+        item.linearProject = issue.project?.name ?? null;
         item.parts.push(linearPart(issue));
       }
       if (issue !== undefined) item.refs = [...new Set([issue.identifier, ...item.refs])];

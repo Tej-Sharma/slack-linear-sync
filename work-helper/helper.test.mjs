@@ -11,7 +11,13 @@ NodeTest.test("shares the list, and reads again when a window asks", async (t) =
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "work-helper-"));
   const scratch = NodePath.join(home, "t3", "scratch");
   // Never due by itself. Without keys and without programs on the path it reaches no app.
-  const old = (id) => ({ id, at: "2026-01-01T00:00:00.000Z", refs: [], parts: [] });
+  const old = (id) => ({
+    id,
+    at: "2026-01-01T00:00:00.000Z",
+    priority: null,
+    refs: [],
+    parts: [],
+  });
   const items = [old("github:1"), old("linear:A-1")];
   const saved = { checkedAt: "2999-01-01T00:00:00.000Z", items, problems: [] };
   const settings = { sources: ["slack", "linear"], urgency: false };

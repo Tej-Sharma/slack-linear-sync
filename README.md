@@ -27,8 +27,10 @@ A custom window can read your chats and run commands, so only use it if you trus
   - Linear: with a key of your own.
   - GitHub: with the `gh` command you are already signed in to.
 - **The window** is T3 Code's own, with the list in the sidebar. It reads that file through T3 Code's own connection, so your other computers show the same list.
-- **Big tasks**: a task with a Linear ticket or more than one agent has a stage, from Backlog to Closed, and a page with its goal, what is decided and what is next. Agents fill in the page, and the board shows a column for each stage.
-- **An agent**, your own Claude Code or Codex, marks what is urgent and leaves out Slack messages that ask for nothing, if you say yes in the setup.
+- **New** is where everything lands first, the most urgent on top. The agent suggests a place for each thing: a project you have, a small task, or a new project. You decide with one click.
+- **Projects** have a page: the main chat, the goals and their agents, what came in from Slack, Linear and GitHub, and what is decided. The window writes the same page as a note next to the list, and the main chat is told where it is, so it knows what the other agents do.
+- **Small tasks** are one chat each. Projects and tasks can be snoozed, or done, from the list.
+- **An agent**, your own Claude Code or Codex, gives each thing a priority, suggests where it belongs, and leaves out Slack messages that ask for nothing, if you say yes in the setup.
 - **Updates**: each Mac looks for a new build every hour, and takes the one made for its T3 Code version.
 
 Your settings and keys stay in `~/.config/constella-work` on your Mac. The Constella sign-in is the one in `~/.constella`, shared with your other coding tools.
@@ -39,10 +41,11 @@ Everything else in this repository is T3 Code.
 
 | What                                               | Where                           |
 | -------------------------------------------------- | ------------------------------- |
-| The list, a task and its page, the board           | `apps/web/src/components/work/` |
+| The list, projects, tasks and the board            | `apps/web/src/components/work/` |
 | What becomes a task, and what needs you            | `work-helper/rules.mjs`         |
 | Reading Slack through Constella, Linear and GitHub | `work-helper/read.mjs`          |
 | What an agent is asked about each message          | `work-helper/urgency.mjs`       |
+| Which project something belongs to                 | `work-helper/places.mjs`        |
 | The setup                                          | `work-helper/setup.mjs`         |
 
 ## Help out

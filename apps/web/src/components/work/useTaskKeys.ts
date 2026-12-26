@@ -14,7 +14,7 @@ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "~/shortcut
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { resolveAdjacentThreadId, threadShortcutContext } from "../Sidebar.logic";
 import { useWorkActions } from "./useWork";
-import type { WorkTask } from "./work.logic";
+import { searchOfTask, type WorkTask } from "./work.logic";
 
 /**
  * T3's next, previous and jump keys, for the tasks on screen. From a chat they open the next
@@ -65,7 +65,7 @@ export function useTaskKeys(input: {
     event.stopPropagation();
     void (shownTarget !== null && task.kind === "thread"
       ? openSession(task.reasonSession)
-      : navigate({ to: "/work", search: { task: task.key } }));
+      : navigate({ to: "/work", search: searchOfTask(task) }));
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for the task navigation shortcuts

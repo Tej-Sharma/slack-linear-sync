@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { Navigate, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronRightIcon, CircleDotIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -15,20 +15,20 @@ import { formatUpcomingTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { RelativeTime } from "../RelativeTime";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
-import { TaskPageCard, ThreadStageLine } from "./BigTask";
 import { BoardView } from "./BoardView";
 import { IncomingOnTask, IncomingTaskView } from "./IncomingTaskView";
-import { AgentMark } from "./StageMark";
 import { TaskHeader, TaskMark } from "./TaskSource";
-import { withoutPageLines } from "./taskPage";
-import { useMachineName, useWorkActions, useWorkList } from "./useWork";
+import { NewView } from "./NewView";
+import { NewProjectView } from "./ProjectForm";
+import { ProjectPage } from "./ProjectPage";
+import type { ProjectView } from "./projects";
+import { useMachineName, useWork, useWorkActions } from "./useWork";
 import {
   agentStatus,
   finishBlocker,
@@ -43,79 +43,92 @@ import {
   type WorkSession,
   type WorkTask,
 } from "./work.logic";
-import { AGENT_LABEL, REASON_LABEL, REASON_SENTENCE, useTaskNote, WorkDot } from "./workCopy";
+import { AGENT_LABEL, REASON_LABEL, REASON_SENTENCE, WorkDot } from "./workCopy";
+import { AgentMark, PriorityMark } from "./WorkMarks";
+import { PriorityButton, TaskPlaceMenu } from "./WorkMenus";
 
 export function WorkPage() {
   const gt = useGT();
   const search = useSearch({ from: "/_chat/work" });
-  const { list, nowMs } = useWorkList();
-  const task = search.task === undefined ? null : taskOfThread(list, search.task);
-  const isPlain = search.backlog !== true && search.board !== true;
-  const first = list.needsYou[0];
-
-  // The address names the task, so a change in the list cannot swap the one being read.
-  if (search.task === undefined && isPlain && first !== undefined) {
-    return <Navigate to="/work" search={{ task: first.key }} replace />;
-  }
+  const { list, projects, nowMs } = useWork();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <WorkspacePageHeader electron={isElectron}>
-        <WorkspaceBreadcrumb ariaLabel={gt`Work`}>
-          <WorkspaceBreadcrumbItem current>
-            {search.backlog === true ? (
-              <T>Backlog</T>
-            ) : search.board === true ? (
-              <T>Board</T>
-            ) : task !== null && isBigTask(task) ? (
-              <T>Big task</T>
-            ) : (
-              <T>Task</T>
-            )}
-          </WorkspaceBreadcrumbItem>
-        </WorkspaceBreadcrumb>
-      </WorkspacePageHeader>
+      <WorkspacePageHeader electron={isElectron} />
       <div className="min-h-0 flex-1 overflow-y-auto" {...workspaceAreaProps("main", 0, gt`Work`)}>
         {search.backlog === true ? (
-          <BacklogView list={list} nowMs={nowMs} />
+          <BacklogView list={list} />
         ) : search.board === true ? (
-          <BoardView list={list} />
-        ) : task === null ? (
-          <NothingHere asked={search.task !== undefined} />
-        ) : task.kind === "thread" ? (
-          <ThreadTaskView key={task.key} task={task} list={list} nowMs={nowMs} />
-        ) : task.kind === "incoming" ? (
-          <IncomingTaskView key={task.key} task={task} list={list} nowMs={nowMs} />
+          <BoardView projects={projects} />
+        ) : search.newProject !== undefined ? (
+          <NewProjectView
+            key={String(search.newProject)}
+            from={search.newProject === true ? null : taskOfThread(list, search.newProject)}
+          />
+        ) : search.project !== undefined ? (
+          <ProjectById id={search.project} projects={projects} nowMs={nowMs} />
+        ) : search.task !== undefined ? (
+          <TaskByKey taskKey={search.task} list={list} projects={projects} nowMs={nowMs} />
         ) : (
-          <ItemTaskView key={task.key} task={task} list={list} />
+          <NewView list={list} projects={projects} openKey={search.open} />
         )}
       </div>
     </SidebarInset>
   );
 }
 
-const isBigTask = (task: WorkTask) => task.big !== null;
+function ProjectById(props: {
+  readonly id: string;
+  readonly projects: ReadonlyArray<ProjectView>;
+  readonly nowMs: number;
+}) {
+  const view = props.projects.find(({ project }) => project.id === props.id);
+  if (view === undefined) return <NothingHere what="project" />;
+  return <ProjectPage key={props.id} view={view} nowMs={props.nowMs} />;
+}
 
-function NothingHere({ asked }: { readonly asked: boolean }) {
+function TaskByKey(props: {
+  readonly taskKey: string;
+  readonly list: WorkList;
+  readonly projects: ReadonlyArray<ProjectView>;
+  readonly nowMs: number;
+}) {
+  const { list, projects, nowMs } = props;
+  const task = taskOfThread(list, props.taskKey);
+  if (task === null) return <NothingHere what="task" />;
+  const view = { list, projects, nowMs };
+  switch (task.kind) {
+    case "thread":
+      return <ThreadTaskView key={task.key} task={task} {...view} />;
+    case "incoming":
+      return <IncomingTaskView key={task.key} task={task} {...view} />;
+    case "item":
+      return <ItemTaskView key={task.key} task={task} list={list} projects={projects} />;
+  }
+}
+
+function NothingHere({ what }: { readonly what: "task" | "project" }) {
   const navigate = useNavigate();
   return (
     <Empty className="h-full">
       <EmptyHeader>
         <EmptyTitle>
-          {asked ? <T>This task is not in the list any more</T> : <T>Nothing needs you</T>}
+          {what === "task" ? (
+            <T>This task is not in the list any more</T>
+          ) : (
+            <T>This project is not in the list any more</T>
+          )}
         </EmptyTitle>
         <EmptyDescription>
-          {asked ? (
+          {what === "task" ? (
             <T>It was finished before today, or its chat was deleted.</T>
           ) : (
-            <T>When an agent stops or someone waits for you, it shows up here.</T>
+            <T>It was deleted. Its chats are still in T3 Code.</T>
           )}
         </EmptyDescription>
       </EmptyHeader>
-      {asked ? (
-        <Button variant="outline" onClick={() => void navigate({ to: "/work", search: {} })}>
-          <T>Show what needs me</T>
-        </Button>
-      ) : null}
+      <Button variant="outline" onClick={() => void navigate({ to: "/work", search: {} })}>
+        <T>Show what is new</T>
+      </Button>
     </Empty>
   );
 }
@@ -132,21 +145,19 @@ function Section({ title, children }: { readonly title: ReactNode; readonly chil
 function ThreadTaskView(props: {
   readonly task: ThreadTask;
   readonly list: WorkList;
+  readonly projects: ReadonlyArray<ProjectView>;
   readonly nowMs: number;
 }) {
   const { task, list } = props;
-  const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
   const actions = useWorkActions();
   const machineName = useMachineName();
-  const note = useTaskNote(task);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const { reasonSession } = task;
   const inOtherChat = reasonSession !== task.main;
-  const position = list.needsYou.findIndex((candidate) => candidate.key === task.key);
   const isOpen = task.group === "needsYou" || task.group === "running" || task.group === "waiting";
   const canPark = openChats(task).every(({ thread }) =>
     canSnooze(thread, { now: new Date(props.nowMs).toISOString() }),
@@ -167,8 +178,8 @@ function ThreadTaskView(props: {
   };
 
   return (
-    <WorkspacePageContainer>
-      <TaskHeader task={task}>
+    <WorkspacePageContainer className="max-w-3xl">
+      <TaskHeader task={task} aside={<TaskPriority task={task} />}>
         <p className="text-base text-muted-foreground">
           {m(REASON_SENTENCE[task.reason])}
           {task.group === "held" && snoozedUntil !== null ? (
@@ -183,26 +194,18 @@ function ThreadTaskView(props: {
         </p>
       </TaskHeader>
 
-      {task.big === null ? null : <ThreadStageLine task={task} big={task.big} />}
       <section className="flex flex-col gap-4 rounded-2xl border bg-card p-5">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <WorkDot task={task} />
-          <span className="min-w-0 flex-1 truncate">
-            {inOtherChat ? (
+        {inOtherChat ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <WorkDot task={task} />
+            <span className="min-w-0 flex-1 truncate">
               <T>
                 In “<Var>{reasonSession.thread.title}</Var>”
               </T>
-            ) : (
-              note
-            )}
-          </span>
-          {task.group === "needsYou" && list.needsYou.length > 1 ? (
-            <span className="shrink-0 tabular-nums">
-              {gt`${{ position: position + 1 }} of ${{ count: list.needsYou.length }}`}
             </span>
-          ) : null}
-        </div>
-        <LastWords key={reasonSession.key} session={reasonSession} hasPage={task.big !== null} />
+          </div>
+        ) : null}
+        <LastWords key={reasonSession.key} session={reasonSession} />
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void actions.openSession(reasonSession)}>
             <T>Open chat</T>
@@ -214,7 +217,7 @@ function ThreadTaskView(props: {
                 disabled={busy || !canPark}
                 onClick={() => void act(actions.holdUntilTomorrow, true)}
               >
-                <T>Hold until tomorrow, 9 AM</T>
+                <T>Snooze until tomorrow, 9 AM</T>
               </Button>
               <Button
                 variant="outline"
@@ -248,6 +251,7 @@ function ThreadTaskView(props: {
               )}
             </Button>
           )}
+          <TaskPlaceMenu task={task} projects={props.projects} />
         </div>
         {isOpen && !canPark ? (
           <p className="text-sm text-muted-foreground">
@@ -268,46 +272,33 @@ function ThreadTaskView(props: {
         title={<T>New about this task</T>}
         entries={task.incoming.filter((entry) => entry.isNew)}
       />
-      {task.big === null ? null : <TaskPageCard task={task} />}
-      <Section
-        title={task.big === null ? <T>Sessions in this task</T> : <T>Agents in this task</T>}
-      >
-        <ul className="flex flex-col divide-y rounded-2xl border">
-          {[task.main, ...task.sideSessions].map((session) => (
-            <SessionRow
-              key={session.key}
-              session={session}
-              isMain={session === task.main}
-              isChat={task.chats.includes(session)}
-              machine={machineName(session)}
-              onOpen={() => void actions.openSession(session)}
-            />
-          ))}
-        </ul>
-      </Section>
+      {task.sideSessions.length > 0 ? (
+        <Section title={<T>Chats in this task</T>}>
+          <ul className="flex flex-col divide-y rounded-2xl border">
+            {[task.main, ...task.sideSessions].map((session) => (
+              <SessionRow
+                key={session.key}
+                session={session}
+                isMain={session === task.main}
+                isChat={task.chats.includes(session)}
+                machine={machineName(session)}
+                onOpen={() => void actions.openSession(session)}
+              />
+            ))}
+          </ul>
+        </Section>
+      ) : null}
       <LinkedWork sessions={[task.main, ...task.sideSessions]} />
       <IncomingOnTask
         title={<T>What it is about</T>}
         entries={task.incoming.filter((entry) => !entry.isNew)}
       />
-      <div>
-        <Button size="sm" variant="ghost" onClick={() => actions.setBig(task, task.big === null)}>
-          {task.big === null ? <T>Make it a big task</T> : <T>Make it a small task</T>}
-        </Button>
-      </div>
     </WorkspacePageContainer>
   );
 }
 
 /** What the agent asks right now, or else the last thing it finished writing. */
-function LastWords({
-  session,
-  hasPage,
-}: {
-  readonly session: WorkSession;
-  /** The page below shows what the agent wrote on it. */
-  readonly hasPage: boolean;
-}) {
+function LastWords({ session }: { readonly session: WorkSession }) {
   const { thread, state } = session;
   const items = useThreadVisibleTurnItems(scopeThreadRef(thread.environmentId, thread.id));
   const question =
@@ -334,7 +325,7 @@ function LastWords({
   return (
     <Words label={<T>The last thing the agent wrote</T>}>
       <ChatMarkdown
-        text={hasPage ? withoutPageLines(answer.text) : answer.text}
+        text={answer.text}
         cwd={undefined}
         environmentId={thread.environmentId}
         parseRawHtml={false}
@@ -462,7 +453,19 @@ function LinkRow(props: {
   );
 }
 
-function ItemTaskView({ task, list }: { readonly task: ItemTask; readonly list: WorkList }) {
+/** The main chat of a project has the priority of the project. */
+export function TaskPriority({ task }: { readonly task: WorkTask }) {
+  const { setPriority } = useWorkActions();
+  if (task.project?.isMain === true) return null;
+  return <PriorityButton level={task.priority} onPick={(level) => setPriority(task, level)} />;
+}
+
+function ItemTaskView(props: {
+  readonly task: ItemTask;
+  readonly list: WorkList;
+  readonly projects: ReadonlyArray<ProjectView>;
+}) {
+  const { task, list } = props;
   const gt = useGT();
   const navigate = useNavigate();
   const actions = useWorkActions();
@@ -475,8 +478,8 @@ function ItemTaskView({ task, list }: { readonly task: ItemTask; readonly list: 
   const leave = () => navigate({ to: "/work", search: searchAfterTask(list, task.key) });
 
   return (
-    <WorkspacePageContainer>
-      <TaskHeader task={task}>
+    <WorkspacePageContainer className="max-w-3xl">
+      <TaskHeader task={task} aside={<TaskPriority task={task} />}>
         <p className="text-base text-muted-foreground">
           {task.group === "done" ? (
             <T>You finished this today.</T>
@@ -535,6 +538,7 @@ function ItemTaskView({ task, list }: { readonly task: ItemTask; readonly list: 
             >
               <T>Delete</T>
             </Button>
+            <TaskPlaceMenu task={task} projects={props.projects} />
           </div>
           {item.draft === null ? (
             <p className="text-sm text-muted-foreground">
@@ -547,29 +551,13 @@ function ItemTaskView({ task, list }: { readonly task: ItemTask; readonly list: 
   );
 }
 
-function BackAt({ until, nowMs }: { readonly until: string | null; readonly nowMs: number }) {
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  if (until === null) return null;
-  return (
-    <T>
-      Back <Var>{formatUpcomingTimestamp(until, timestampFormat, nowMs)}</Var>
-    </T>
-  );
-}
-
 function IncomingNote({ task }: { readonly task: IncomingTask }) {
   if (task.mark?.draft != null) return <T>Chat open, not sent yet</T>;
   const names = task.item.parts.map((part) => part.name).join(" · ");
-  return task.item.urgent ? (
-    <T>
-      Urgent · <Var>{names}</Var>
-    </T>
-  ) : (
-    names
-  );
+  return names;
 }
 
-function BacklogView({ list, nowMs }: { readonly list: WorkList; readonly nowMs: number }) {
+function BacklogView({ list }: { readonly list: WorkList }) {
   const gt = useGT();
   const { addItem } = useWorkActions();
   const [text, setText] = useState("");
@@ -579,7 +567,7 @@ function BacklogView({ list, nowMs }: { readonly list: WorkList; readonly nowMs:
     setText("");
   };
   return (
-    <WorkspacePageContainer>
+    <WorkspacePageContainer className="max-w-3xl">
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">
           <T>Backlog</T>
@@ -633,30 +621,6 @@ function BacklogView({ list, nowMs }: { readonly list: WorkList; readonly nowMs:
           ))}
         </ul>
       ) : null}
-      {list.held.length > 0 ? (
-        <Section title={<T>On hold, comes back by itself</T>}>
-          <ul className="flex flex-col divide-y rounded-2xl border">
-            {list.held.map((task) => (
-              <LaterRow
-                key={task.key}
-                task={task}
-                note={
-                  <BackAt
-                    until={
-                      task.kind === "thread"
-                        ? task.main.thread.snoozedUntil
-                        : task.kind === "incoming"
-                          ? (task.mark?.until ?? null)
-                          : null
-                    }
-                    nowMs={nowMs}
-                  />
-                }
-              />
-            ))}
-          </ul>
-        </Section>
-      ) : null}
     </WorkspacePageContainer>
   );
 }
@@ -677,6 +641,9 @@ function LaterRow({ task, note }: { readonly task: WorkTask; readonly note: Reac
           </span>
           <span className="text-xs text-muted-foreground">{note}</span>
         </span>
+        {task.priority === null ? null : (
+          <PriorityMark level={task.priority} isNamed className="text-muted-foreground" />
+        )}
       </button>
       {hasChat(task) ? (
         <Button size="sm" variant="ghost" onClick={() => void actions.openDetails(task)}>
@@ -688,15 +655,9 @@ function LaterRow({ task, note }: { readonly task: WorkTask; readonly note: Reac
           <T>Bring back</T>
         </Button>
       ) : task.kind === "incoming" ? (
-        task.group === "held" ? (
-          <Button size="sm" variant="outline" onClick={() => actions.openIncoming(task.item)}>
-            <T>Bring back</T>
-          </Button>
-        ) : (
-          <Button size="sm" variant="outline" onClick={() => void actions.startIncoming(task)}>
-            {task.mark?.draft == null ? <T>Start</T> : <T>Open chat</T>}
-          </Button>
-        )
+        <Button size="sm" variant="outline" onClick={() => void actions.startIncoming(task)}>
+          {task.mark?.draft == null ? <T>Start</T> : <T>Open chat</T>}
+        </Button>
       ) : (
         <Button size="sm" variant="outline" onClick={() => void actions.startItem(task.item)}>
           {task.item.draft === null ? <T>Start</T> : <T>Open chat</T>}

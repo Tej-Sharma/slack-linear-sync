@@ -1,14 +1,9 @@
 import { msg, useGT, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
-import type { PageLine, Stage } from "./taskPage";
-import {
-  isUrgent,
-  type AgentStatus,
-  type IncomingItem,
-  type WorkReason,
-  type WorkTask,
-} from "./work.logic";
+import type { GoalStatus } from "./projects";
+import type { Priority } from "./taskPage";
+import { type AgentStatus, type IncomingItem, type WorkReason, type WorkTask } from "./work.logic";
 
 export const REASON_LABEL: Readonly<Record<WorkReason, string>> = {
   approval: msg("Needs your OK"),
@@ -26,6 +21,7 @@ export const REASON_LABEL: Readonly<Record<WorkReason, string>> = {
   waiting: msg("Working in the background"),
   offline: msg("That computer is not connected"),
   message: msg("Someone waits for you"),
+  new: msg("New"),
   pullRequest: msg("Pull request is open"),
   merged: msg("Pull request is merged"),
   done: msg("Done"),
@@ -49,28 +45,12 @@ export const REASON_SENTENCE: Readonly<Record<WorkReason, string>> = {
   waiting: msg("The agent waits for its own background work. You don't have to do anything."),
   offline: msg("The computer this runs on is not connected right now."),
   message: msg("Someone wrote and waits for you. No agent has seen it yet."),
+  new: msg("This came in. No agent has seen it yet."),
   pullRequest: msg("The agent is finished and its pull request is open."),
   merged: msg("The pull request is merged. Press Done when nothing is left to do."),
   done: msg("You finished this today."),
   backlog: msg("This is for later. It stays here until you take it out."),
-  held: msg("This is on hold and comes back by itself."),
-};
-
-export const STAGE_LABEL: Readonly<Record<Stage, string>> = {
-  backlog: msg("Backlog"),
-  planning: msg("Planning"),
-  implementing: msg("Implementing"),
-  validating: msg("Validating"),
-  closed: msg("Closed"),
-};
-
-/** What happens to a big task by itself, for each stage. */
-export const STAGE_NEXT: Readonly<Record<Stage, string>> = {
-  backlog: msg("No agent works on it now."),
-  planning: msg("It moves to Implementing when an agent starts to build."),
-  implementing: msg("It moves to Validating when its pull request is ready for review."),
-  validating: msg("It moves to Closed when its pull request is merged and its ticket is closed."),
-  closed: msg("Nothing is left to do."),
+  held: msg("This is snoozed and comes back by itself."),
 };
 
 export const AGENT_LABEL: Readonly<Record<AgentStatus, string>> = {
@@ -80,12 +60,21 @@ export const AGENT_LABEL: Readonly<Record<AgentStatus, string>> = {
   done: msg("Done"),
 };
 
-export const PAGE_LABEL: Readonly<Record<PageLine, string>> = {
-  goal: msg("Goal"),
-  decided: msg("Decided"),
+export const PRIORITY_LABEL: Readonly<Record<Priority, string>> = {
+  urgent: msg("Urgent"),
+  high: msg("High"),
+  medium: msg("Medium"),
+  low: msg("Low"),
+};
+
+export const GOAL_LABEL: Readonly<Record<GoalStatus, string>> = {
+  open: msg("Not started"),
+  asked: msg("Main chat is starting an agent"),
+  working: msg("Working"),
+  needsYou: msg("Needs you"),
+  finished: msg("Agent finished"),
+  held: msg("For later"),
   done: msg("Done"),
-  next: msg("Next"),
-  open: msg("Still open"),
 };
 
 export function WorkDot({ task }: { task: Pick<WorkTask, "group" | "reason"> }) {
@@ -108,25 +97,35 @@ export function WorkDot({ task }: { task: Pick<WorkTask, "group" | "reason"> }) 
   );
 }
 
-/** The second line of a task: who waits, or where it stands. */
-export function useTaskNote(task: WorkTask): string {
+/** Who wrote, and where. */
+export function useWhoWrote() {
   const gt = useGT();
-  const m = useMessages();
-  const whoWaits = ({ from, where }: IncomingItem) => {
-    if (from === null) return where ?? m(REASON_LABEL.message);
+  return ({ from, where, refs }: Pick<IncomingItem, "from" | "where" | "refs">): string | null => {
+    // A ticket's number says more than the name of the app its logo already shows.
+    const ticket = where === "Linear" ? refs[0] : undefined;
+    if (ticket !== undefined) return from === null ? ticket : `${from}, ${ticket}`;
+    if (from === null) return where;
     return where === null
       ? gt`${{ person: from }} wrote to you`
       : gt`${{ person: from }} in ${{ place: where }}`;
   };
+}
+
+/** The second line of a task: its project, who waits, or where it stands. */
+export function useTaskNote(task: WorkTask): string {
+  const gt = useGT();
+  const m = useMessages();
+  const whoWrote = useWhoWrote();
   const waiting =
     task.kind === "incoming"
       ? task.item
       : task.kind === "thread"
         ? task.incoming.find((entry) => entry.isNew)?.item
         : undefined;
+  const isMessage = task.reason === "message" || task.reason === "new";
   const note =
-    task.reason !== "message" || waiting === undefined
-      ? m(REASON_LABEL[task.reason])
-      : whoWaits(waiting);
-  return task.group === "needsYou" && isUrgent(task) ? gt`Urgent · ${{ note }}` : note;
+    (isMessage && waiting !== undefined ? whoWrote(waiting) : null) ?? m(REASON_LABEL[task.reason]);
+  const place =
+    task.project === null ? null : task.project.isMain ? gt`Main chat` : task.project.name;
+  return place === null ? note : `${place} · ${note}`;
 }

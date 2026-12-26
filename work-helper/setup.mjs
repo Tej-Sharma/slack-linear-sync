@@ -11,7 +11,7 @@ import { openBrowser, readSignIn, runSignIn } from "constella/scripts/lib/signin
 import { installAtStart, PROGRAM, removeAtStart, which } from "./atStart.mjs";
 import { connectedApps, readGitHub, readLinear, readSlack } from "./read.mjs";
 import { HOME, readKeys, readSettings, saveLinearKey, saveSettings, WINDOW } from "./settings.mjs";
-import { AGENTS } from "./urgency.mjs";
+import { AGENTS } from "./agents.mjs";
 import { update } from "./window.mjs";
 
 const CONSTELLA_APP = "https://the.constella.app";
@@ -165,9 +165,9 @@ async function setUpUrgency() {
   const found = await Promise.all(AGENTS.map(which));
   if (!found.some(Boolean)) return false;
   say();
-  say("What is urgent");
-  say("  Claude Code on this Mac, or Codex, can read new messages and tickets and mark the urgent");
-  say("  ones. It uses your own plan.");
+  say("What comes first");
+  say("  Claude Code on this Mac, or Codex, can read what comes in and give it a priority, from");
+  say("  urgent to low. It uses your own plan.");
   return askYes("Do you want that?");
 }
 
@@ -179,8 +179,7 @@ async function chooseApps() {
     (await setUpLinear()) && "linear",
     (await setUpGitHub()) && "github",
   ].filter(Boolean);
-  // Nothing to judge without messages or tickets.
-  const urgency = sources.some((name) => name !== "github") && (await setUpUrgency());
+  const urgency = sources.length > 0 && (await setUpUrgency());
   await saveSettings({ sources, channels: channels ?? before.channels, urgency });
   return sources.length > 0;
 }

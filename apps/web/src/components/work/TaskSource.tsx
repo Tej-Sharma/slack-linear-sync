@@ -36,7 +36,12 @@ export function TaskMark({ task }: { readonly task: WorkTask }) {
 }
 
 /** The top of a task's page: a big logo of the app it came from, the title, and what stands below. */
-export function TaskHeader(props: { readonly task: WorkTask; readonly children: ReactNode }) {
+export function TaskHeader(props: {
+  readonly task: WorkTask;
+  /** What stands at the end of the title, such as the priority. */
+  readonly aside: ReactNode;
+  readonly children: ReactNode;
+}) {
   const source = taskSource(props.task);
   return (
     <header className="flex items-start gap-4">
@@ -51,6 +56,7 @@ export function TaskHeader(props: { readonly task: WorkTask; readonly children: 
         </h1>
         {props.children}
       </div>
+      {props.aside}
     </header>
   );
 }

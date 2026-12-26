@@ -135,7 +135,7 @@ test("a message and the ticket made from it are one item, and it has both", () =
   const { items } = build({ slack: slack(asked), linear: linear(ticket("ABC-1", linked)) });
   assert.equal(items.length, 1);
   assert.equal(items[0].title, "Ticket ABC-1");
-  assert.equal(items[0].urgent, true);
+  assert.equal(items[0].priority, "urgent");
   assert.deepEqual(
     items[0].parts.map((part) => part.source),
     ["slack", "linear"],

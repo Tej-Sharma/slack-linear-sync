@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -152,9 +152,9 @@ it("opens T3's own chat view when a task in the list is clicked", async () => {
     // AppRoot brings its own router.
     router: false,
   });
-  const details = page.getByRole("button", { name: /^Details of / });
-  await expect.element(details.first()).toBeInTheDocument();
-  const row = () => details.first().element().closest("li")?.querySelector("button");
+  const more = page.getByRole("button", { name: /^More for / });
+  await expect.element(more.first()).toBeInTheDocument();
+  const row = () => more.first().element().closest("li")?.querySelector("button");
 
   await userEvent.click(row()!);
   await vi.waitFor(() =>
@@ -163,7 +163,8 @@ it("opens T3's own chat view when a task in the list is clicked", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 
   // The page about the task stays one click away, and the chat one click back.
-  await userEvent.click(details.first());
+  await userEvent.click(more.first());
+  await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
   await vi.waitFor(() => expect(router.state.location.search.task).toBeDefined());
   expect(router.history.location.pathname).toBe("/work");
   await userEvent.click(row()!);
@@ -204,7 +205,7 @@ async function openTasks(path: string) {
   );
   const openBoard = async () => {
     await userEvent.click(page.getByRole("button", { name: "Board" }));
-    const column = page.getByRole("heading", { name: /^Backlog/ });
+    const column = page.getByRole("heading", { name: /^Planned/ });
     await expect.element(column).toBeInTheDocument();
     return column.element();
   };
@@ -261,4 +262,163 @@ it.each([
   await vi.waitFor(() =>
     expect(app.router.history.location.href).toBe(toBoard ? "/work?board=true" : taskUrl(ids[1])),
   );
+});
+
+/** The window with one project, its main chat, a side chat, and one thing that came in. */
+async function openProjectWork(name: string) {
+  const project = {
+    id: name,
+    at: "2026-03-17T18:00:00.000Z",
+    createdAt: "2026-03-17T18:00:00.000Z",
+    name,
+    about: "Anyone can pay.",
+    main: { draftId: null, threadId: `${name}-main` },
+    priority: null,
+    decided: [],
+    snoozed: null,
+    closedAt: null,
+  };
+  const incoming = {
+    checkedAt: "2026-03-17T19:00:00.000Z",
+    nextAt: "2026-03-17T19:15:00.000Z",
+    items: [
+      {
+        id: `slack:${name}`,
+        title: "The Pay button spins",
+        from: "Kim",
+        where: "#bugs",
+        needsYou: true,
+        urgent: false,
+        why: null,
+        at: "2026-03-17T19:00:00.000Z",
+        parts: [
+          { source: "slack", name: "Slack in #bugs", url: "https://slack.test/1", text: "Kim: hi" },
+        ],
+        refs: [],
+        fits: { project: name, because: "It is about paying." },
+      },
+    ],
+    problems: [],
+  };
+  const files = new Map([
+    [".work-list-incoming.json", JSON.stringify(incoming)],
+    [
+      ".work-list-shared.json",
+      JSON.stringify({
+        items: [],
+        marks: [],
+        pages: [],
+        projects: [project],
+        goals: [],
+        placed: [],
+      }),
+    ],
+  ]);
+  const sent: unknown[] = [];
+  const disposables = new DisposableStack();
+  disposables.use(
+    installFakeEnvironment(
+      [
+        { ...threadWithHistory(`${name}-main`, 1), title: `${name} plan` },
+        {
+          ...threadWithHistory(`${name}-side`, 1),
+          title: "Which cards?",
+          sideChatOf: ThreadId.make(`${name}-main`),
+        },
+      ],
+      { scratchWorkspaceRoot: "/scratch" },
+    ),
+  );
+  disposables.use(
+    answerRpc("projects.readFile", ({ relativePath }: { relativePath: string }) => {
+      const contents = files.get(relativePath) ?? "";
+      return Effect.succeed({
+        relativePath,
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+        exists: contents !== "",
+      });
+    }),
+  );
+  disposables.use(
+    answerRpc("projects.writeFile", (file: { relativePath: string; contents: string }) => {
+      files.set(file.relativePath, file.contents);
+      return Effect.succeed({ relativePath: file.relativePath });
+    }),
+  );
+  disposables.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command: unknown) => {
+      sent.push(command);
+      return Effect.succeed({ sequence: 1 });
+    }),
+  );
+  useThreadUndoNotice.setState({ notice: null });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  localStorage.setItem("t3code:work-mode:v1", JSON.stringify("tasks"));
+  disposables.defer(() => localStorage.setItem("t3code:work-mode:v1", JSON.stringify("sessions")));
+  await page.viewport(1400, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/work"] }));
+  await router.load();
+  // AppRoot brings its own router.
+  const app = await render(<AppRoot router={router} />, { router: false });
+  return {
+    router,
+    sent,
+    note: () => files.get(`.work-project-${name.slice(0, 8)}.md`) ?? "",
+    [Symbol.asyncDispose]: async () => {
+      await app[Symbol.asyncDispose]();
+      disposables.dispose();
+    },
+  };
+}
+
+it("goes from a project to its main chat, and back", async () => {
+  await using app = await openProjectWork("Payments");
+  await userEvent.click(page.getByRole("button", { name: "Payments", exact: true }).first());
+  await expect.element(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: /^Main chat/ }));
+  await vi.waitFor(() =>
+    expect(app.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/Payments-main`),
+  );
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Back to Payments" }));
+  await vi.waitFor(() => expect(app.router.state.location.search).toEqual({ project: "Payments" }));
+
+  // A side chat of the main chat has the same way back.
+  await userEvent.click(page.getByRole("button", { name: /^Which cards\?/ }));
+  await expect.element(page.getByRole("button", { name: "Back to Payments" })).toBeVisible();
+});
+
+it("puts what came in into its project, and tells the main chat about it", async () => {
+  await using app = await openProjectWork("Checkout");
+  // The note lists the other chats before anything happens.
+  await vi.waitFor(() => expect(app.note()).toContain('chat "Which cards?"'));
+
+  await userEvent.click(page.getByRole("button", { name: "Add and start an agent" }));
+  await vi.waitFor(() => expect(app.sent.length).toBeGreaterThan(0));
+  const request = JSON.stringify(app.sent);
+  expect(request).toContain("Start an agent for this goal now: The Pay button spins");
+  expect(request).toContain(".work-project-Checkout.md");
+  await vi.waitFor(() => {
+    expect(app.note()).toContain("- [ ] The Pay button spins: you were asked to start an agent");
+    expect(app.note()).toContain("### The Pay button spins");
+  });
+});
+
+it("closes a project from the list, and takes it back", async () => {
+  await using _app = await openProjectWork("Shipping");
+  const row = page.getByRole("button", { name: "Shipping", exact: true }).first();
+  await userEvent.hover(row);
+  await userEvent.click(page.getByRole("button", { name: "Close Shipping" }));
+  await expect
+    .element(page.getByRole("button", { name: "Close Shipping" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "Undo" }));
+  await expect.element(page.getByRole("button", { name: "Close Shipping" })).toBeInTheDocument();
 });
