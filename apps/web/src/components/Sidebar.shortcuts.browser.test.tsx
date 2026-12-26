@@ -1,11 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
@@ -20,6 +22,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { openApp } from "../../test/openApp";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer.
@@ -52,28 +55,19 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(path(first.id));
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -82,7 +76,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(router.history.location.pathname).toBe(path(second.id));
+    expect(app.router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -90,7 +84,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(router.history.location.pathname).toBe(path(second.id));
+  expect(app.router.history.location.pathname).toBe(path(second.id));
 });
 
 it("moves between tasks with T3's thread keys", async () => {
@@ -297,6 +291,20 @@ async function openProjectWork(name: string) {
         refs: [],
         fits: { project: name, because: "It is about paying." },
       },
+      {
+        id: `slack:${name}-older`,
+        title: "The receipt has no date",
+        from: "Leo",
+        where: "#bugs",
+        needsYou: true,
+        urgent: false,
+        why: null,
+        at: "2026-03-17T18:30:00.000Z",
+        parts: [
+          { source: "slack", name: "Slack in #bugs", url: "https://slack.test/2", text: "Leo: hi" },
+        ],
+        refs: [],
+      },
     ],
     problems: [],
   };
@@ -421,4 +429,16 @@ it("closes a project from the list, and takes it back", async () => {
     .not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Undo" }));
   await expect.element(page.getByRole("button", { name: "Close Shipping" })).toBeInTheDocument();
+});
+
+it("puts something new into the project it is dropped on", async () => {
+  await using app = await openProjectWork("Receipts");
+  await userEvent.dragAndDrop(
+    page.getByRole("button", { name: /The receipt has no date/ }),
+    page.getByRole("button", { name: "Receipts", exact: true }).first(),
+  );
+  await vi.waitFor(() => expect(app.note()).toContain("- [ ] The receipt has no date"));
+  await expect
+    .element(page.getByRole("button", { name: /The receipt has no date/ }))
+    .not.toBeInTheDocument();
 });
