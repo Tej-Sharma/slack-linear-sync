@@ -27,7 +27,8 @@ A custom window can read your chats and run commands, so only use it if you trus
   - Linear: with a key of your own.
   - GitHub: with the `gh` command you are already signed in to.
 - **The window** is T3 Code's own, with the list in the sidebar. It reads that file through T3 Code's own connection, so your other computers show the same list.
-- **An agent**, your own Claude Code or Codex, marks what is urgent, if you say yes in the setup.
+- **Big tasks**: a task with a Linear ticket or more than one agent has a stage, from Backlog to Closed, and a page with its goal, what is decided and what is next. Agents fill in the page, and the board shows a column for each stage.
+- **An agent**, your own Claude Code or Codex, marks what is urgent and leaves out Slack messages that ask for nothing, if you say yes in the setup.
 - **Updates**: each Mac looks for a new build every hour, and takes the one made for its T3 Code version.
 
 Your settings and keys stay in `~/.config/constella-work` on your Mac. The Constella sign-in is the one in `~/.constella`, shared with your other coding tools.
@@ -38,10 +39,10 @@ Everything else in this repository is T3 Code.
 
 | What                                               | Where                           |
 | -------------------------------------------------- | ------------------------------- |
-| The list, a task, the Backlog                      | `apps/web/src/components/work/` |
+| The list, a task and its page, the board           | `apps/web/src/components/work/` |
 | What becomes a task, and what needs you            | `work-helper/rules.mjs`         |
 | Reading Slack through Constella, Linear and GitHub | `work-helper/read.mjs`          |
-| What an agent is asked about urgency               | `work-helper/urgency.mjs`       |
+| What an agent is asked about each message          | `work-helper/urgency.mjs`       |
 | The setup                                          | `work-helper/setup.mjs`         |
 
 ## Help out

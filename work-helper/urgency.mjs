@@ -1,7 +1,8 @@
 /**
- * Whether a report is urgent, judged from what it says. An agent on this Mac reads it, with the
- * user's own sign-in: Claude, or Codex when Claude is missing or fails. Words in a report cannot
- * make it act: Claude gets no tools, and Codex can change nothing and reach nothing.
+ * Whether a report is a task at all, and whether it is urgent, judged from what it says. An agent on
+ * this Mac reads it, with the user's own sign-in: Claude, or Codex when Claude is missing or fails.
+ * Words in a report cannot make it act: Claude gets no tools, and Codex can change nothing and
+ * reach nothing.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -9,10 +10,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { isSharedChannel } from "./rules.mjs";
+
 const MODEL = "claude-haiku-5-5";
 const REPORTS_PER_CALL = 15;
 
-const RULES = `You sort reports for someone on a small software team. For each report, say if it is urgent.
+const RULES = `You sort reports for someone on a small software team. For each report, say if it is a task, and if it is urgent.
+
+Task means: after the last message there is still something to do, to answer, to decide or to look into. That is so when someone asks a question or for help, says that something is wrong, gives feedback on the product or wants something changed. A go-ahead counts too: "should I ship it?" "yes". A message with only a name, a file or a card also counts: someone wants attention.
+Not a task: the last messages only reply to what was asked or said before them (an answer, how something works or could work one day, thanks, a joke, how something is going), and nobody asks for anything new. Being named with @ in such a reply does not make it a task. A Linear ticket is always a task. When you are unsure, it is a task.
 
 Urgent means: something is wrong now, and waiting a day or two would hurt people or the team. For example:
 - people cannot sign in, pay, or use a main part of the product
@@ -40,10 +46,11 @@ const SCHEMA = {
         additionalProperties: false,
         properties: {
           id: { type: "string" },
+          task: { type: "boolean" },
           why: { type: "string" },
           urgent: { type: "boolean" },
         },
-        required: ["id", "why", "urgent"],
+        required: ["id", "task", "why", "urgent"],
       },
     },
   },
@@ -62,7 +69,9 @@ function reportOf(item) {
   return item.urgent ? `Priority in Linear: Urgent\n\n${text}` : text;
 }
 
-const stampOf = (report) => NodeCrypto.createHash("sha256").update(report).digest("hex");
+/** With the rules in it, so that every report is judged again when they change. */
+const stampOf = (report) =>
+  NodeCrypto.createHash("sha256").update(RULES).update(report).digest("hex");
 
 /** Keeps the answers that are still right and lists the reports that are new or changed. */
 export function sortReports(items, urgency) {
@@ -77,18 +86,33 @@ export function sortReports(items, urgency) {
   return { known, open };
 }
 
-/** Urgent reports need the user now. A report nobody judged yet goes by its Linear priority. */
+/**
+ * Talk that asks for nothing, like an answer to the user's own question. An agent can be wrong, so
+ * words from another company always stay.
+ */
+const isOnlyTalk = (item, urgency) =>
+  !isSharedChannel(item.where?.slice(1)) &&
+  item.parts.every(({ source }) => source === "slack") &&
+  urgency[item.id]?.task === false &&
+  !urgency[item.id].urgent;
+
+/**
+ * Leaves out what is no task. Urgent reports need the user now. A report nobody judged yet stays,
+ * and goes by its Linear priority.
+ */
 export function withUrgency(items, urgency) {
-  return items.map((item) => {
-    const verdict = isReport(item) ? urgency[item.id] : undefined;
-    const urgent = verdict?.urgent ?? item.urgent;
-    return {
-      ...item,
-      urgent,
-      why: urgent ? (verdict?.why ?? null) : null,
-      needsYou: item.needsYou || urgent,
-    };
-  });
+  return items
+    .filter((item) => !isOnlyTalk(item, urgency))
+    .map((item) => {
+      const verdict = isReport(item) ? urgency[item.id] : undefined;
+      const urgent = verdict?.urgent ?? item.urgent;
+      return {
+        ...item,
+        urgent,
+        why: urgent ? (verdict?.why ?? null) : null,
+        needsYou: item.needsYou || urgent,
+      };
+    });
 }
 
 /** Runs a command and returns what it printed. */
@@ -187,10 +211,10 @@ export async function judge(open, ask = askAgents) {
       const answers = await ask(
         JSON.stringify(batch.map(({ report }, index) => ({ id: String(index + 1), report }))),
       );
-      return answers.flatMap(({ id, urgent, why }) => {
+      return answers.flatMap(({ id, task, urgent, why }) => {
         const report = batch[Number(id) - 1];
         if (report === undefined) return [];
-        return [[report.id, { stamp: report.stamp, urgent, why: why.trim().slice(0, 160) }]];
+        return [[report.id, { stamp: report.stamp, task, urgent, why: why.trim().slice(0, 160) }]];
       });
     }),
   );

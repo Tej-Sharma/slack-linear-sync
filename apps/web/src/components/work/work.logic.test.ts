@@ -5,7 +5,9 @@ import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agentStatus,
   allWorkTasks,
+  bigTasksByStage,
   briefFor,
   buildWorkList,
   finishBlocker,
@@ -14,6 +16,7 @@ import {
   pruneMarks,
   pruneWorkItems,
   searchAfterTask,
+  smallTasks,
   startOfDayMs,
   startOfNextDayMs,
   taskOfThread,
@@ -26,6 +29,7 @@ import {
   type WorkItem,
   type WorkList,
 } from "./work.logic";
+import type { TaskPage } from "./taskPage";
 
 const NOW = new Date(2026, 11, 25, 14, 0).getTime();
 const at = (hour: number, day = 25) => new Date(2026, 11, day, hour, 0).toISOString();
@@ -345,6 +349,7 @@ it("holds until 9 in the morning of the next day", () => {
 it("reads the task or the Backlog from the address", () => {
   expect(workSearchFromUrl({ task: "a", backlog: true })).toEqual({ task: "a" });
   expect(workSearchFromUrl({ backlog: true })).toEqual({ backlog: true });
+  expect(workSearchFromUrl({ board: true })).toEqual({ board: true });
   expect(workSearchFromUrl({ task: "", backlog: "yes" })).toEqual({});
 });
 
@@ -551,5 +556,214 @@ describe("what comes in", () => {
       "here",
       "new",
     ]);
+  });
+});
+
+describe("big tasks", () => {
+  const ticket = (id: string, overrides: Partial<IncomingItem> = {}): IncomingItem => ({
+    id: `linear:${id}`,
+    title: `Ticket ${id}`,
+    from: null,
+    where: "Linear",
+    needsYou: false,
+    urgent: false,
+    why: null,
+    at: at(9),
+    parts: [{ source: "linear", name: `${id} in Linear`, url: `https://l/${id}`, text: "Do it" }],
+    refs: [id],
+    ...overrides,
+  });
+  const page = (id: string, overrides: Partial<TaskPage> = {}): TaskPage => ({
+    id,
+    at: at(12),
+    stage: null,
+    big: null,
+    chats: [],
+    lines: {},
+    ...overrides,
+  });
+  const pulls = (...links: ReadonlyArray<Record<string, unknown>>) =>
+    links.map((snapshot, number) => ({
+      number,
+      url: `https://pr/${number}`,
+      source: "agent",
+      snapshot: { state: "open", isDraft: false, title: "Fix it", ...snapshot },
+    })) as unknown as EnvironmentThreadShell["pullRequests"];
+  const make = (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    incoming: ReadonlyArray<IncomingItem> = [ticket("ABC-9")],
+    pages: ReadonlyArray<TaskPage> = [],
+    marks: ReadonlyArray<IncomingMark> = [],
+  ) =>
+    buildWorkList({
+      threads,
+      delegatedUnderParent: new Set(),
+      items: [],
+      incoming,
+      marks,
+      pages,
+      nowMs: NOW,
+      dayStartMs: startOfDayMs(NOW),
+    });
+  /** Every stage that holds something, by title. The ticket without a chat is left out. */
+  const stages = (list: WorkList) =>
+    Object.fromEntries(
+      Object.entries(bigTasksByStage(list))
+        .map(([stage, tasks]) => [
+          stage,
+          tasks.filter((task) => task.kind === "thread").map((task) => task.title),
+        ])
+        .filter(([, titles]) => titles!.length > 0),
+    );
+
+  it("are the ones with a ticket or more than one agent", () => {
+    const list = make([
+      running("ABC-1 menu"),
+      running("helped"),
+      running("side", sideOf("helped")),
+      running("alone"),
+      // Looks like a ticket, but no Linear team is called that.
+      running("GPT-5 prices"),
+    ]);
+    expect(stages(list)).toEqual({ implementing: ["ABC-1 menu", "helped"] });
+    expect(smallTasks(list).map((task) => task.title)).toEqual(["alone", "GPT-5 prices"]);
+  });
+
+  it("can be made big or small by hand", () => {
+    const threads = [running("alone"), running("ABC-1 menu")];
+    const pages = [page("mac-1:alone", { big: true }), page("ticket:ABC-1", { big: false })];
+    expect(stages(make(threads, undefined, pages))).toEqual({ implementing: ["alone"] });
+  });
+
+  it.each<[string, Partial<EnvironmentThreadShell>, string]>([
+    ["a plan", { interactionMode: "plan" }, "planning"],
+    ["no pull request", {}, "implementing"],
+    ["a draft", { pullRequests: pulls({ isDraft: true }) }, "implementing"],
+    ["a ready pull request", { pullRequests: pulls({}) }, "validating"],
+    [
+      "a merged and a ready one",
+      { pullRequests: pulls({ state: "merged", mergedAt: at(12) }, {}) },
+      "validating",
+    ],
+    ["all merged", { pullRequests: pulls({ state: "merged", mergedAt: at(12) }) }, "closed"],
+    [
+      "words after the merge",
+      {
+        pullRequests: pulls({ state: "merged", mergedAt: at(12) }),
+        latestUserMessageAt: at(13),
+      },
+      "implementing",
+    ],
+    ["a snooze", { snoozedUntil: INDEFINITE_SNOOZE_UNTIL, snoozedAt: at(12) }, "backlog"],
+    ["done today", { settledOverride: "settled", settledAt: at(12) }, "closed"],
+  ])("with %s are in the right stage", (_name, thread, stage) => {
+    expect(stages(make([chat("ABC-1 menu", thread)]))).toEqual({ [stage]: ["ABC-1 menu"] });
+  });
+
+  it("are not closed by a merge while something is left", () => {
+    const merged = { pullRequests: pulls({ state: "merged", mergedAt: at(12) }) };
+    const stageWith = (
+      side: EnvironmentThreadShell,
+      incoming: ReadonlyArray<IncomingItem> = [ticket("ABC-9")],
+    ) => Object.keys(stages(make([chat("menu", merged), side], incoming)));
+    expect(stageWith(chat("side", sideOf("menu")))).toEqual(["closed"]);
+    expect(stageWith(running("side", sideOf("menu")))).toEqual(["implementing"]);
+    expect(stageWith(chat("side", { ...sideOf("menu"), pullRequests: pulls({}) }))).toEqual([
+      "validating",
+    ]);
+    // Its ticket is still open in Linear.
+    const itsTicket = ticket("ABC-9", { refs: ["ABC-9", "https://pr/0"] });
+    expect(stageWith(chat("side", sideOf("menu")), [itsTicket])).toEqual(["validating"]);
+  });
+
+  it("stay where the user put them until the task itself moves", () => {
+    const picked = [page("ticket:ABC-1", { stage: { to: "validating", from: "implementing" } })];
+    expect(stages(make([chat("ABC-1")], undefined, picked))).toEqual({ validating: ["ABC-1"] });
+    const merged = pulls({ state: "merged", mergedAt: at(12) });
+    expect(stages(make([chat("ABC-1", { pullRequests: merged })], undefined, picked))).toEqual({
+      closed: ["ABC-1"],
+    });
+  });
+
+  it("hold every chat about the same ticket", () => {
+    const list = make([
+      chat("ABC-1 menu", { createdAt: at(7), settledOverride: "settled", settledAt: at(8, 20) }),
+      running("menu tests", { pullRequests: pulls({ isDraft: true, title: "ABC-1: Tests" }) }),
+      running("ABC-1 colors", { createdAt: at(9), hasPendingUserInput: true }),
+    ]);
+    expect(allWorkTasks(list).filter((task) => task.kind === "thread")).toHaveLength(1);
+    const [task] = list.needsYou;
+    if (task?.kind !== "thread") throw new Error("no task");
+    expect([task.key, task.reasonSession.thread.title]).toEqual([
+      "mac-1:menu tests",
+      "ABC-1 colors",
+    ]);
+    expect(
+      [task.main, ...task.sideSessions].map((session) => [
+        session.thread.title,
+        agentStatus(session, true),
+      ]),
+    ).toEqual([
+      ["menu tests", "working"],
+      ["ABC-1 menu", "done"],
+      ["ABC-1 colors", "needsYou"],
+    ]);
+    // The key of a chat in it leads to the task, also once another chat is the first open one.
+    expect(taskOfThread(list, "mac-1:ABC-1 menu")).toBe(task);
+    expect(finishBlocker(task)).toBe("asks");
+  });
+
+  it("are not put together by a chat with pull requests for several tickets", () => {
+    const many = pulls({ title: "ABC-1: Menu" }, { title: "ABC-2: Search" });
+    const list = make([
+      running("handoff", { pullRequests: many }),
+      running("ABC-1"),
+      running("ABC-2"),
+    ]);
+    expect(stages(list)).toEqual({ validating: ["handoff"], implementing: ["ABC-1", "ABC-2"] });
+  });
+
+  it("take in a chat that was started from their page or their ticket", () => {
+    const pages = [page("mac-1:first", { chats: ["second"], lines: { goal: "Win" } })];
+    const [task] = make([running("first"), running("second")], undefined, pages).running;
+    expect(task?.kind === "thread" && task.chats.map((entry) => entry.thread.title)).toEqual([
+      "first",
+      "second",
+    ]);
+    const started = mark("linear:ABC-9", { draft: { draftId: "d", threadId: "sent" } });
+    const own = [page("ticket:ABC-9", { lines: { goal: "Win" } })];
+    const list = make([running("sent")], undefined, own, [started]);
+    expect(list.running[0]?.page?.lines.goal).toBe("Win");
+    expect(list.backlog).toEqual([]);
+  });
+
+  it("keep their page when a ticket comes later, and share it with that ticket's chats", () => {
+    const pages = [page("mac-1:old", { lines: { goal: "Win" } })];
+    const old = running("old", { pullRequests: pulls({ isDraft: true, title: "ABC-1: Menu" }) });
+    const list = make([old, running("ABC-1 more")], undefined, pages);
+    expect(list.running).toHaveLength(1);
+    expect(list.running[0]?.page?.lines.goal).toBe("Win");
+  });
+
+  it("wait in the Backlog as a ticket, and a split off one keeps to itself", () => {
+    const [waiting] = make([]).backlog;
+    expect([waiting?.big?.stage, waiting?.pageId]).toEqual(["backlog", "ticket:ABC-9"]);
+    const list = make(
+      [running("ABC-9 menu")],
+      undefined,
+      [],
+      [mark("linear:ABC-9", { status: "backlog", apart: true })],
+    );
+    expect(list.backlog[0]?.pageId).toBe("in:linear:ABC-9");
+  });
+
+  it("share their pages between computers, also past a window that does not know them", () => {
+    const ours: SharedWork = { items: [], marks: [], pages: [page("a", { lines: { goal: "x" } })] };
+    const without: SharedWork = { items: [], marks: [] };
+    const healed = mergeSharedWork(ours, without, [], NOW);
+    expect(healed.pages).toEqual(ours.pages);
+    expect(isSameWork(healed, without)).toBe(false);
+    const newer = { ...ours, pages: [page("a", { at: at(13), lines: { goal: "y" } })] };
+    expect(mergeSharedWork(ours, newer, [], NOW).pages).toEqual(newer.pages);
   });
 });

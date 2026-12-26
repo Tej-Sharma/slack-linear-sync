@@ -33,6 +33,38 @@ test("an urgent report needs the user, and says why", async () => {
   NodeAssert.deepEqual([second.urgent, second.needsYou, second.why], [false, false, null]);
 });
 
+test("talk that asks for nothing is left out, unless a ticket was made from it", async () => {
+  const slack = { source: "slack", name: "Slack in #bugs" };
+  const items = [
+    item("slack:answer", "", { needsYou: true, parts: [{ ...slack, text: "yep, it should" }] }),
+    item("slack:question", "", { needsYou: true, parts: [{ ...slack, text: "should it?" }] }),
+    item("slack:customer", "", {
+      where: "#ext-acme",
+      parts: [{ ...slack, text: "nice, thanks" }],
+    }),
+    item("slack:ticket", "", {
+      parts: [
+        { ...slack, text: "yep" },
+        { source: "linear", name: "A-1 in Linear", text: "Fix the menu" },
+      ],
+    }),
+  ];
+  const urgency = await judge(sortReports(items, {}).open, async (input) =>
+    JSON.parse(input).map(({ id, report }) => ({
+      id,
+      task: report.includes("?"),
+      urgent: false,
+      why: "",
+    })),
+  );
+  NodeAssert.deepEqual(
+    withUrgency(items, urgency).map(({ id }) => id),
+    ["slack:question", "slack:customer", "slack:ticket"],
+  );
+  // Before an agent judged it, nothing is left out.
+  NodeAssert.equal(withUrgency(items, {}).length, 4);
+});
+
 test("what the report says counts more than its Linear priority", async () => {
   const items = [item("linear:A-1", "make it bluer", { urgent: true })];
   NodeAssert.equal(withUrgency(items, {})[0].needsYou, true);

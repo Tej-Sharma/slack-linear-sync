@@ -1,7 +1,14 @@
 import { msg, useGT, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
-import { isUrgent, type IncomingItem, type WorkReason, type WorkTask } from "./work.logic";
+import type { PageLine, Stage } from "./taskPage";
+import {
+  isUrgent,
+  type AgentStatus,
+  type IncomingItem,
+  type WorkReason,
+  type WorkTask,
+} from "./work.logic";
 
 export const REASON_LABEL: Readonly<Record<WorkReason, string>> = {
   approval: msg("Needs your OK"),
@@ -20,6 +27,7 @@ export const REASON_LABEL: Readonly<Record<WorkReason, string>> = {
   offline: msg("That computer is not connected"),
   message: msg("Someone waits for you"),
   pullRequest: msg("Pull request is open"),
+  merged: msg("Pull request is merged"),
   done: msg("Done"),
   backlog: msg("For later"),
   held: msg("On hold"),
@@ -41,12 +49,43 @@ export const REASON_SENTENCE: Readonly<Record<WorkReason, string>> = {
   waiting: msg("The agent waits for its own background work. You don't have to do anything."),
   offline: msg("The computer this runs on is not connected right now."),
   message: msg("Someone wrote and waits for you. No agent has seen it yet."),
-  pullRequest: msg(
-    "The agent is finished and the pull request is open. It waits for a review or a merge.",
-  ),
+  pullRequest: msg("The agent is finished and its pull request is open."),
+  merged: msg("The pull request is merged. Press Done when nothing is left to do."),
   done: msg("You finished this today."),
   backlog: msg("This is for later. It stays here until you take it out."),
   held: msg("This is on hold and comes back by itself."),
+};
+
+export const STAGE_LABEL: Readonly<Record<Stage, string>> = {
+  backlog: msg("Backlog"),
+  planning: msg("Planning"),
+  implementing: msg("Implementing"),
+  validating: msg("Validating"),
+  closed: msg("Closed"),
+};
+
+/** What happens to a big task by itself, for each stage. */
+export const STAGE_NEXT: Readonly<Record<Stage, string>> = {
+  backlog: msg("No agent works on it now."),
+  planning: msg("It moves to Implementing when an agent starts to build."),
+  implementing: msg("It moves to Validating when its pull request is ready for review."),
+  validating: msg("It moves to Closed when its pull request is merged and its ticket is closed."),
+  closed: msg("Nothing is left to do."),
+};
+
+export const AGENT_LABEL: Readonly<Record<AgentStatus, string>> = {
+  unstarted: msg("Not started"),
+  working: msg("Working"),
+  needsYou: msg("Needs you"),
+  done: msg("Done"),
+};
+
+export const PAGE_LABEL: Readonly<Record<PageLine, string>> = {
+  goal: msg("Goal"),
+  decided: msg("Decided"),
+  done: msg("Done"),
+  next: msg("Next"),
+  open: msg("Still open"),
 };
 
 export function WorkDot({ task }: { task: Pick<WorkTask, "group" | "reason"> }) {

@@ -29,6 +29,7 @@ import {
   type IncomingMark,
   type WorkItem,
 } from "./work.logic";
+import { TaskPages, type TaskPage } from "./taskPage";
 
 /**
  * The list all of the user's computers share. It lives in three files in the "No project" folder
@@ -43,6 +44,7 @@ const CHECK_FILE = ".work-list-check.json";
 
 const ITEMS_KEY = "t3code:work-items:v1";
 const MARKS_KEY = "t3code:work-incoming:v1";
+const PAGES_KEY = "t3code:work-pages:v1";
 const HOME_KEY = "t3code:work-home:v1";
 
 const REFRESH_MS = 15_000;
@@ -55,6 +57,7 @@ const LATE_MS = 15 * 60_000;
 
 const NO_ITEMS: ReadonlyArray<WorkItem> = [];
 const NO_MARKS: ReadonlyArray<IncomingMark> = [];
+const NO_PAGES: ReadonlyArray<TaskPage> = [];
 
 /** The computer that had the list last, and its last answer. */
 const Home = Schema.NullOr(
@@ -68,6 +71,10 @@ export function useWorkItems() {
 
 export function useIncomingMarks() {
   return useLocalStorage(MARKS_KEY, NO_MARKS, IncomingMarks);
+}
+
+export function useTaskPages() {
+  return useLocalStorage(PAGES_KEY, NO_PAGES, TaskPages);
 }
 
 export type IncomingProblem = "none" | "noHelper" | "away" | "stopped";
@@ -215,11 +222,13 @@ async function syncShared(home: Computer, incoming: IncomingAnswer) {
   const ours = {
     items: readLocalStorageValue(ITEMS_KEY, NO_ITEMS, WorkItems),
     marks: readLocalStorageValue(MARKS_KEY, NO_MARKS, IncomingMarks),
+    pages: readLocalStorageValue(PAGES_KEY, NO_PAGES, TaskPages),
   };
   const merged = mergeSharedWork(ours, shared, incoming.items, Date.now());
   if (!isSameWork(merged, ours)) {
     writeLocalStorageValue(ITEMS_KEY, merged.items, NO_ITEMS, WorkItems);
     writeLocalStorageValue(MARKS_KEY, merged.marks, NO_MARKS, IncomingMarks);
+    writeLocalStorageValue(PAGES_KEY, merged.pages ?? NO_PAGES, NO_PAGES, TaskPages);
   }
   if (theirs === null || !isSameWork(merged, shared)) {
     await writeText(home, SHARED_FILE, encodeShared(merged));
@@ -278,6 +287,7 @@ function start() {
   const stops = [
     subscribeLocalStorageKey(ITEMS_KEY, syncSoon),
     subscribeLocalStorageKey(MARKS_KEY, syncSoon),
+    subscribeLocalStorageKey(PAGES_KEY, syncSoon),
     // A computer that connects later may be the home.
     appAtomRegistry.subscribe(environmentPresentations.presentationsAtom, syncSoon),
   ];

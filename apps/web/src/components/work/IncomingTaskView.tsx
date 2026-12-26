@@ -10,6 +10,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
+import { StageLine, TaskPageCard } from "./BigTask";
 import { SourceLogo, TaskHeader } from "./TaskSource";
 import { useWorkActions } from "./useWork";
 import {
@@ -81,6 +82,19 @@ export function IncomingTaskView(props: {
         )}
       </TaskHeader>
 
+      {task.big === null ? null : (
+        <>
+          <StageLine
+            big={task.big}
+            // The stages in between need an agent, and starting one is the button below.
+            disabled={(stage) => stage !== "backlog" && stage !== "closed"}
+            onPick={(stage) =>
+              stage === "closed" ? putAway(actions.finishIncoming) : actions.openIncoming(item)
+            }
+          />
+          <TaskPageCard task={task} />
+        </>
+      )}
       {isAway ? (
         <div>
           <Button variant="outline" onClick={() => actions.openIncoming(item)}>

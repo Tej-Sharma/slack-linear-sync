@@ -22,14 +22,20 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
+import { TaskPageCard, ThreadStageLine } from "./BigTask";
+import { BoardView } from "./BoardView";
 import { IncomingOnTask, IncomingTaskView } from "./IncomingTaskView";
+import { AgentMark } from "./StageMark";
 import { TaskHeader, TaskMark } from "./TaskSource";
+import { withoutPageLines } from "./taskPage";
 import { useMachineName, useWorkActions, useWorkList } from "./useWork";
 import {
-  allWorkTasks,
+  agentStatus,
   finishBlocker,
   hasChat,
+  openChats,
   searchAfterTask,
+  taskOfThread,
   type IncomingTask,
   type ItemTask,
   type ThreadTask,
@@ -37,17 +43,18 @@ import {
   type WorkSession,
   type WorkTask,
 } from "./work.logic";
-import { REASON_LABEL, REASON_SENTENCE, useTaskNote, WorkDot } from "./workCopy";
+import { AGENT_LABEL, REASON_LABEL, REASON_SENTENCE, useTaskNote, WorkDot } from "./workCopy";
 
 export function WorkPage() {
   const gt = useGT();
   const search = useSearch({ from: "/_chat/work" });
   const { list, nowMs } = useWorkList();
-  const task = allWorkTasks(list).find((candidate) => candidate.key === search.task) ?? null;
+  const task = search.task === undefined ? null : taskOfThread(list, search.task);
+  const isPlain = search.backlog !== true && search.board !== true;
   const first = list.needsYou[0];
 
   // The address names the task, so a change in the list cannot swap the one being read.
-  if (search.task === undefined && search.backlog !== true && first !== undefined) {
+  if (search.task === undefined && isPlain && first !== undefined) {
     return <Navigate to="/work" search={{ task: first.key }} replace />;
   }
   return (
@@ -55,13 +62,23 @@ export function WorkPage() {
       <WorkspacePageHeader electron={isElectron}>
         <WorkspaceBreadcrumb ariaLabel={gt`Work`}>
           <WorkspaceBreadcrumbItem current>
-            {search.backlog === true ? <T>Backlog</T> : <T>Task</T>}
+            {search.backlog === true ? (
+              <T>Backlog</T>
+            ) : search.board === true ? (
+              <T>Board</T>
+            ) : task !== null && isBigTask(task) ? (
+              <T>Big task</T>
+            ) : (
+              <T>Task</T>
+            )}
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto" {...workspaceAreaProps("main", 0, gt`Work`)}>
         {search.backlog === true ? (
           <BacklogView list={list} nowMs={nowMs} />
+        ) : search.board === true ? (
+          <BoardView list={list} />
         ) : task === null ? (
           <NothingHere asked={search.task !== undefined} />
         ) : task.kind === "thread" ? (
@@ -75,6 +92,8 @@ export function WorkPage() {
     </SidebarInset>
   );
 }
+
+const isBigTask = (task: WorkTask) => task.big !== null;
 
 function NothingHere({ asked }: { readonly asked: boolean }) {
   const navigate = useNavigate();
@@ -125,10 +144,12 @@ function ThreadTaskView(props: {
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const { reasonSession } = task;
-  const inSideChat = reasonSession !== task.main;
+  const inOtherChat = reasonSession !== task.main;
   const position = list.needsYou.findIndex((candidate) => candidate.key === task.key);
   const isOpen = task.group === "needsYou" || task.group === "running" || task.group === "waiting";
-  const canPark = canSnooze(task.main.thread, { now: new Date(props.nowMs).toISOString() });
+  const canPark = openChats(task).every(({ thread }) =>
+    canSnooze(thread, { now: new Date(props.nowMs).toISOString() }),
+  );
   const blocker = isOpen ? finishBlocker(task) : null;
   const { snoozedUntil } = task.main.thread;
 
@@ -158,13 +179,14 @@ function ThreadTaskView(props: {
         </p>
       </TaskHeader>
 
+      {task.big === null ? null : <ThreadStageLine task={task} big={task.big} />}
       <section className="flex flex-col gap-4 rounded-2xl border bg-card p-5">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <WorkDot task={task} />
           <span className="min-w-0 flex-1 truncate">
-            {inSideChat ? (
+            {inOtherChat ? (
               <T>
-                In the side chat “<Var>{reasonSession.thread.title}</Var>”
+                In “<Var>{reasonSession.thread.title}</Var>”
               </T>
             ) : (
               note
@@ -176,7 +198,7 @@ function ThreadTaskView(props: {
             </span>
           ) : null}
         </div>
-        <LastWords key={reasonSession.key} session={reasonSession} />
+        <LastWords key={reasonSession.key} session={reasonSession} hasPage={task.big !== null} />
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void actions.openSession(reasonSession)}>
             <T>Open chat</T>
@@ -242,13 +264,17 @@ function ThreadTaskView(props: {
         title={<T>New about this task</T>}
         entries={task.incoming.filter((entry) => entry.isNew)}
       />
-      <Section title={<T>Sessions in this task</T>}>
+      {task.big === null ? null : <TaskPageCard task={task} />}
+      <Section
+        title={task.big === null ? <T>Sessions in this task</T> : <T>Agents in this task</T>}
+      >
         <ul className="flex flex-col divide-y rounded-2xl border">
           {[task.main, ...task.sideSessions].map((session) => (
             <SessionRow
               key={session.key}
               session={session}
               isMain={session === task.main}
+              isChat={task.chats.includes(session)}
               machine={machineName(session)}
               onOpen={() => void actions.openSession(session)}
             />
@@ -260,12 +286,24 @@ function ThreadTaskView(props: {
         title={<T>What it is about</T>}
         entries={task.incoming.filter((entry) => !entry.isNew)}
       />
+      <div>
+        <Button size="sm" variant="ghost" onClick={() => actions.setBig(task, task.big === null)}>
+          {task.big === null ? <T>Make it a big task</T> : <T>Make it a small task</T>}
+        </Button>
+      </div>
     </WorkspacePageContainer>
   );
 }
 
 /** What the agent asks right now, or else the last thing it finished writing. */
-function LastWords({ session }: { readonly session: WorkSession }) {
+function LastWords({
+  session,
+  hasPage,
+}: {
+  readonly session: WorkSession;
+  /** The page below shows what the agent wrote on it. */
+  readonly hasPage: boolean;
+}) {
   const { thread, state } = session;
   const items = useThreadVisibleTurnItems(scopeThreadRef(thread.environmentId, thread.id));
   const question =
@@ -292,7 +330,7 @@ function LastWords({ session }: { readonly session: WorkSession }) {
   return (
     <Words label={<T>The last thing the agent wrote</T>}>
       <ChatMarkdown
-        text={answer.text}
+        text={hasPage ? withoutPageLines(answer.text) : answer.text}
         cwd={undefined}
         environmentId={thread.environmentId}
         parseRawHtml={false}
@@ -315,12 +353,14 @@ function Words({ label, children }: { readonly label: ReactNode; readonly childr
 function SessionRow(props: {
   readonly session: WorkSession;
   readonly isMain: boolean;
+  /** A chat of its own, not a side chat of one. */
+  readonly isChat: boolean;
   readonly machine: string | null;
   readonly onOpen: () => void;
 }) {
   const m = useMessages();
   const { thread, state } = props.session;
-  const closed = !props.isMain && thread.settledOverride === "settled";
+  const status = agentStatus(props.session, props.isChat);
   return (
     <li>
       <button
@@ -328,14 +368,15 @@ function SessionRow(props: {
         onClick={props.onOpen}
         className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
+        <AgentMark status={status} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-medium" dir="auto">
             {thread.title}
           </span>
           <span className="truncate text-xs text-muted-foreground">
-            {props.isMain ? <T>Main chat</T> : <T>Side chat</T>}
+            {props.isMain ? <T>Main chat</T> : props.isChat ? <T>Chat</T> : <T>Side chat</T>}
             {" · "}
-            {m(REASON_LABEL[closed ? "done" : state])}
+            {m(status === "done" ? AGENT_LABEL.done : REASON_LABEL[state])}
             {props.machine === null ? null : ` · ${props.machine}`}
           </span>
         </span>

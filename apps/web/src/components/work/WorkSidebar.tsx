@@ -1,7 +1,7 @@
 import { useMatches, useNavigate, useSearch } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { InfoIcon, ListIcon, SearchIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -25,31 +25,31 @@ import {
 import { Textarea } from "../ui/textarea";
 import { useTaskKeys } from "./useTaskKeys";
 import { IncomingStatus } from "./IncomingStatus";
+import { AgentMark, AgentMarks, StageMark } from "./StageMark";
 import { TaskMark } from "./TaskSource";
+import type { Stage } from "./taskPage";
 import { useMachineName, useWorkActions, useWorkList } from "./useWork";
 import {
+  agentsOf,
+  agentStatus,
   allWorkTasks,
+  bigTasksByStage,
   hasChat,
   pruneMarks,
   pruneWorkItems,
+  smallTasks,
   startOfDayMs,
   taskOfThread,
-  type WorkGroup,
   type WorkTask,
 } from "./work.logic";
 import { useIncoming, useIncomingMarks, useWorkItems } from "./workStore";
-import { useTaskNote } from "./workCopy";
+import { STAGE_LABEL, useTaskNote } from "./workCopy";
 import { WorkModeSwitch } from "./WorkModeSwitch";
 
-const GROUPS: ReadonlyArray<{
-  readonly group: Extract<WorkGroup, "needsYou" | "running" | "waiting" | "done">;
-  readonly label: string;
-}> = [
-  { group: "needsYou", label: msg("Needs you") },
-  { group: "running", label: msg("Running") },
-  { group: "waiting", label: msg("Waiting on others") },
-  { group: "done", label: msg("Done today") },
-];
+type Section = "needsYou" | "big" | "small" | "closed";
+
+/** The stages in the list, the furthest first. Backlog has a page, and Closed a section. */
+const OPEN_STAGES: ReadonlyArray<Stage> = ["validating", "implementing", "planning"];
 
 export function WorkSidebar() {
   const gt = useGT();
@@ -58,12 +58,32 @@ export function WorkSidebar() {
   const onBacklog = useSearch({ strict: false, select: (search) => search.backlog === true });
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
-  const [expanded, setExpanded] = useState<ReadonlySet<WorkGroup>>(
-    () => new Set<WorkGroup>(["needsYou", "running"]),
+  const [expanded, setExpanded] = useState<ReadonlySet<Section>>(
+    () => new Set<Section>(["needsYou", "big", "small"]),
   );
+  const stages = bigTasksByStage(list);
+  const bigCount = OPEN_STAGES.reduce((count, stage) => count + stages[stage].length, 0);
+  const small = smallTasks(list);
+  const sectionProps = (section: Section) => ({
+    expanded: expanded.has(section),
+    onToggle: () =>
+      setExpanded((current) => {
+        const next = new Set(current);
+        if (!next.delete(section)) next.add(section);
+        return next;
+      }),
+  });
   usePruneItems(startOfDayMs(nowMs), nowMs);
   useTaskKeys({
-    tasks: GROUPS.flatMap(({ group }) => (expanded.has(group) ? list[group] : [])),
+    // A big task that needs the user is in the list twice; the keys stop there once.
+    tasks: [
+      ...new Set<WorkTask>([
+        ...(expanded.has("needsYou") ? list.needsYou : []),
+        ...(expanded.has("big") ? OPEN_STAGES.flatMap((stage) => stages[stage]) : []),
+        ...(expanded.has("small") ? small : []),
+        ...(expanded.has("closed") ? stages.closed : []),
+      ]),
+    ],
     selectedKey,
   });
   const laterCount = list.backlog.length + list.held.length;
@@ -92,22 +112,37 @@ export function WorkSidebar() {
       >
         <SidebarGroup className="flex-1">
           <div className="flex flex-col gap-3">
-            {GROUPS.map(({ group, label }) => (
-              <TaskGroup
-                key={group}
-                label={label}
-                tasks={list[group]}
-                expanded={expanded.has(group)}
-                selectedKey={selectedKey}
-                onToggle={() =>
-                  setExpanded((current) => {
-                    const next = new Set(current);
-                    if (!next.delete(group)) next.add(group);
-                    return next;
-                  })
-                }
-              />
-            ))}
+            <TaskSection
+              label={<T>Needs you</T>}
+              count={list.needsYou.length}
+              {...sectionProps("needsYou")}
+            >
+              <TaskRows tasks={list.needsYou} selectedKey={selectedKey} />
+            </TaskSection>
+            <TaskSection label={<T>Big tasks</T>} count={bigCount} {...sectionProps("big")}>
+              {OPEN_STAGES.map((stage) => (
+                <StageRows
+                  key={stage}
+                  stage={stage}
+                  tasks={stages[stage]}
+                  selectedKey={selectedKey}
+                />
+              ))}
+            </TaskSection>
+            <TaskSection label={<T>Small tasks</T>} count={small.length} {...sectionProps("small")}>
+              <TaskRows tasks={small} selectedKey={selectedKey} />
+            </TaskSection>
+            <TaskSection
+              label={<T>Closed</T>}
+              count={stages.closed.length}
+              {...sectionProps("closed")}
+            >
+              <SidebarMenu>
+                {stages.closed.map((task) => (
+                  <BigRow key={task.key} task={task} selected={task.key === selectedKey} />
+                ))}
+              </SidebarMenu>
+            </TaskSection>
           </div>
         </SidebarGroup>
       </SidebarContent>
@@ -145,7 +180,7 @@ function useSelectedTaskKey(list: List): string | null {
   });
   const pageKey = useSearch({ strict: false, select: (search) => search.task ?? null });
   const { shownTarget } = useShownThreadRouteTarget();
-  if (onWorkPage) return pageKey;
+  if (onWorkPage) return pageKey === null ? null : (taskOfThread(list, pageKey)?.key ?? pageKey);
   if (shownTarget?.kind === "server") {
     return taskOfThread(list, scopedThreadKey(shownTarget.threadRef))?.key ?? null;
   }
@@ -235,32 +270,110 @@ function AddTask() {
   );
 }
 
-function TaskGroup(props: {
-  readonly label: string;
-  readonly tasks: ReadonlyArray<WorkTask>;
+function TaskSection(props: {
+  readonly label: ReactNode;
+  readonly count: number;
   readonly expanded: boolean;
-  readonly selectedKey: string | null;
   readonly onToggle: () => void;
+  readonly children: ReactNode;
 }) {
-  const m = useMessages();
-  if (props.tasks.length === 0) return null;
+  if (props.count === 0) return null;
   return (
     <section>
       <CollapsibleSectionHeader
         expanded={props.expanded}
         onClick={props.onToggle}
-        accessory={<span className="tabular-nums">{props.tasks.length}</span>}
+        accessory={<span className="tabular-nums">{props.count}</span>}
       >
-        {m(props.label)}
+        {props.label}
       </CollapsibleSectionHeader>
-      {props.expanded ? (
-        <SidebarMenu>
-          {props.tasks.map((task) => (
-            <TaskRow key={task.key} task={task} selected={task.key === props.selectedKey} />
-          ))}
-        </SidebarMenu>
-      ) : null}
+      {props.expanded ? props.children : null}
     </section>
+  );
+}
+
+function TaskRows(props: {
+  readonly tasks: ReadonlyArray<WorkTask>;
+  readonly selectedKey: string | null;
+}) {
+  return (
+    <SidebarMenu>
+      {props.tasks.map((task) => (
+        <TaskRow key={task.key} task={task} selected={task.key === props.selectedKey} />
+      ))}
+    </SidebarMenu>
+  );
+}
+
+function StageRows(props: {
+  readonly stage: Stage;
+  readonly tasks: ReadonlyArray<BigWorkTask>;
+  readonly selectedKey: string | null;
+}) {
+  const m = useMessages();
+  if (props.tasks.length === 0) return null;
+  return (
+    <div>
+      <h3 className="px-2 pt-1.5 pb-1 text-xs text-sidebar-muted-foreground">
+        {m(STAGE_LABEL[props.stage])}
+      </h3>
+      <SidebarMenu>
+        {props.tasks.map((task) => (
+          <BigRow key={task.key} task={task} selected={task.key === props.selectedKey} />
+        ))}
+      </SidebarMenu>
+    </div>
+  );
+}
+
+type BigWorkTask = ReturnType<typeof bigTasksByStage>[Stage][number];
+
+/** A big task opens its page. Its agents are below it while it is the one on screen. */
+function BigRow({ task, selected }: { readonly task: BigWorkTask; readonly selected: boolean }) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  const { openDetails, openSession } = useWorkActions();
+  const { shownTarget } = useShownThreadRouteTarget();
+  const shownKey = shownTarget?.kind === "server" ? scopedThreadKey(shownTarget.threadRef) : null;
+  const go = (open: () => Promise<unknown>) => {
+    if (isMobile) setOpenMobile(false);
+    void open();
+  };
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton isActive={selected} onClick={() => go(() => openDetails(task))}>
+        <span className="grid size-5 shrink-0 place-items-center">
+          <StageMark stage={task.big?.stage ?? "backlog"} />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sidebar-foreground" dir="auto">
+          {task.title}
+        </span>
+        {task.kind === "thread" ? <AgentMarks task={task} /> : null}
+      </SidebarMenuButton>
+      {selected && task.kind === "thread" ? (
+        <ul className="ms-7 flex flex-col">
+          {agentsOf(task).map((session) => (
+            <li key={session.key}>
+              <SidebarMenuButton
+                size="sm"
+                aria-current={session.key === shownKey ? "page" : undefined}
+                onClick={() => go(() => openSession(session))}
+              >
+                <AgentMark status={agentStatus(session, task.chats.includes(session))} />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    session.key === shownKey && "text-sidebar-foreground",
+                  )}
+                  dir="auto"
+                >
+                  {session === task.main ? <T>Main chat</T> : session.thread.title}
+                </span>
+              </SidebarMenuButton>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </SidebarMenuItem>
   );
 }
 
@@ -293,11 +406,12 @@ function TaskRow({ task, selected }: { readonly task: WorkTask; readonly selecte
           </span>
           <span
             className={cn(
-              "truncate text-xs font-normal",
+              "flex items-center gap-1 text-xs font-normal",
               task.reason === "failed" && "text-destructive-foreground",
             )}
           >
-            {machine === null ? reason : `${machine} · ${reason}`}
+            {task.big === null ? null : <StageMark stage={task.big.stage} className="size-3" />}
+            <span className="truncate">{machine === null ? reason : `${machine} · ${reason}`}</span>
           </span>
         </span>
       </SidebarMenuButton>
