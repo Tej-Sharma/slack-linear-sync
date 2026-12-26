@@ -267,11 +267,13 @@ function rootKeyOf(
 const newestFirst = (left: WorkTask, right: WorkTask) =>
   Date.parse(right.at) - Date.parse(left.at) || left.key.localeCompare(right.key);
 
-/** After what is urgent: an agent that stopped, a person who waits, then what can be read later. */
+/**
+ * After what is urgent: an agent that stopped, then a person who waits. Finished chats come last,
+ * read or not, so that opening one does not move it.
+ */
 const REASON_ORDER: ReadonlyArray<WorkReason> = [
   ...NEEDS_YOU_ORDER.filter((state) => state !== "finished"),
   "message",
-  "finished",
 ];
 
 const reasonRank = (task: WorkTask) => {
@@ -412,16 +414,19 @@ export function buildWorkList(input: {
       continue;
     }
     // A side chat the user closed says nothing about the task.
-    const placed = placeOpenTask(
-      main,
-      sideSessions.filter((session) => session.thread.settledOverride !== "settled"),
+    const openSides = sideSessions.filter(
+      (session) => session.thread.settledOverride !== "settled",
     );
+    const placed = placeOpenTask(main, openSides);
     groups[placed.group].push({
       ...base,
       group: placed.group,
       reason: placed.reason,
       reasonSession: placed.session,
-      at: activityAt(placed.session.thread),
+      // Of all its chats: reading one changes which chat the task is about, not when it changed.
+      at: [main, ...openSides]
+        .map((session) => activityAt(session.thread))
+        .reduce((left, right) => (Date.parse(right) > Date.parse(left) ? right : left)),
     });
   }
 

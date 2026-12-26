@@ -239,7 +239,7 @@ describe("buildWorkList", () => {
       chat("unread", { lastVisitedAt: at(9) }),
       running("asks", { hasPendingUserInput: true }),
     ]);
-    expect(list.needsYou.map((task) => task.title)).toEqual(["asks", "unread", "read"]);
+    expect(list.needsYou.map((task) => task.title)).toEqual(["asks", "read", "unread"]);
   });
 
   it("keeps a typed task in the Backlog until its chat was sent", () => {
@@ -261,6 +261,34 @@ it("only drops typed tasks that were sent or finished before today", () => {
   const left = kept.filter((entry) => entry.gone !== true);
   expect(left.map((entry) => entry.id)).toEqual(["waiting", "unsent", "done today"]);
   expect(pruneWorkItems(kept, [chat("sent")], startOfDayMs(NOW), NOW)).toBe(kept);
+});
+
+describe("reading a chat", () => {
+  const done = (hour: number) => ({ status: "completed" as const, completedAt: at(hour) });
+  const unread = { lastVisitedAt: at(8) };
+  const read = { lastVisitedAt: at(13) };
+  const order = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+    build(threads).needsYou.map((task) => task.title);
+
+  it("does not move its task", () => {
+    const others = [
+      chat("b", unread, done(11)),
+      chat("c", read, done(10)),
+      chat("d", unread, done(9)),
+    ];
+    expect(order([chat("a", unread, done(12)), ...others])).toEqual(["a", "b", "c", "d"]);
+    expect(order([chat("a", read, done(12)), ...others])).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("does not move the task of a side chat", () => {
+    const threads = (visit: Partial<EnvironmentThreadShell>) => [
+      chat("main", read, done(9)),
+      chat("side", { ...sideOf("main"), ...visit }, done(12)),
+      chat("other", unread, done(11)),
+    ];
+    expect(order(threads(unread))).toEqual(["main", "other"]);
+    expect(order(threads(read))).toEqual(["main", "other"]);
+  });
 });
 
 describe("one list on several computers", () => {
