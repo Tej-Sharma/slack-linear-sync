@@ -1,7 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { type ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import type { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -177,7 +176,7 @@ export interface KiroAdapterOptions {
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
+    ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   >;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
@@ -563,7 +562,6 @@ export const makeKiroAdapter = Effect.fn("makeKiroAdapter")(function* (
     instanceId: options.instanceId,
     flavor: makeKiroAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
-    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });

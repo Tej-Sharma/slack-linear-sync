@@ -24,12 +24,10 @@ import {
   isEnvironmentShellPending,
   projectWorkspaceState,
 } from "@t3tools/client-runtime/state/workspace";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";

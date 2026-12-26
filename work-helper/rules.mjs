@@ -187,6 +187,29 @@ export function refsIn(text, teams) {
 const LINEAR_PRIORITIES = [null, "urgent", "high", "medium", "low"];
 const linearPriority = (issue) => LINEAR_PRIORITIES[issue.priority] ?? null;
 
+/** What Linear writes down in the first seconds belongs to making the ticket. */
+const MAKING_MS = 10_000;
+
+/**
+ * Whether the user's own coding agent made this ticket, as it does for each pull request. Linear
+ * names the user as its maker either way. When it is unclear the answer is no, so nothing is missed.
+ */
+function isMadeByAgent(issue, viewerId) {
+  // `integrationSourceType` is "slack" for a ticket the user asked @Linear for.
+  if (issue.creator?.id !== viewerId || issue.integrationSourceType) return false;
+  const isAtOnce = (time) =>
+    time != null && Math.abs(Date.parse(time) - Date.parse(issue.createdAt)) < MAKING_MS;
+  const makers = (issue.history?.nodes ?? [])
+    .filter((entry) => isAtOnce(entry.createdAt))
+    .map((entry) => entry.sourceActor);
+  // Nothing in between: made by hand in Linear.
+  if (makers.includes(null)) return false;
+  const isTool = (maker) =>
+    maker.type === "apiKey" || (maker.type === "oauthClient" && maker.name === "MCP");
+  // Some tools leave no entry. A ticket that is in progress from the start is for work under way.
+  return makers.some(isTool) || isAtOnce(issue.startedAt);
+}
+
 function linearItem(issue, viewerId) {
   return {
     id: `linear:${issue.identifier}`,
@@ -199,6 +222,9 @@ function linearItem(issue, viewerId) {
     at: issue.updatedAt,
     parts: [linearPart(issue)],
     refs: [issue.identifier],
+    ...(isMadeByAgent(issue, viewerId) && {
+      byAgent: issue.state.type === "started" ? "working" : "later",
+    }),
   };
 }
 

@@ -137,11 +137,15 @@ const ISSUE = `
   identifier title url description priority updatedAt
   creator { id name } assignee { id } state { type } project { name }
   attachments(first: 20) { nodes { url } }`;
+/** What says who made a ticket. The history starts with the oldest entry here. */
+const ORIGIN = `
+  createdAt startedAt integrationSourceType
+  history(last: 5) { nodes { createdAt sourceActor { type name } } }`;
 const ISSUES = `query Work($since: DateTimeOrDuration!) {
   viewer {
     id
     assignedIssues(first: 100, filter: { state: { type: { nin: ["completed", "canceled"] } } }) {
-      nodes { ${ISSUE} }
+      nodes { ${ISSUE} ${ORIGIN} }
     }
   }
   issues(first: 100, filter: { updatedAt: { gt: $since } }) { nodes { ${ISSUE} } }

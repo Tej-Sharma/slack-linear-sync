@@ -118,13 +118,6 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     try? FileManager.default.removeItem(atPath: path)
   }
 
-  func readRecording(path: String) throws -> any Promise<ArrayBuffer> {
-    return .async {
-      let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
-      return try ArrayBuffer.copy(data: data)
-    }
-  }
-
   func decodeRecording(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       let url = URL(fileURLWithPath: path)

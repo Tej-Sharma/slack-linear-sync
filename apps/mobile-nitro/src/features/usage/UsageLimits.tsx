@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -20,7 +20,7 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -137,39 +137,22 @@ function AccountChip(props: { readonly email: string }) {
 const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
 
 /** Where the window would be at an even burn rate, with a card-colored gap so it reads on any fill. */
-function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: boolean }) {
+function PaceTick(props: { readonly timeLeft: number | null }) {
   const theme = useTheme();
   const fraction = paceTickFraction(props.timeLeft);
   if (fraction === null) return null;
-  const mark = (
-    <View
-      layout={{ width: 2, flex: 1 }}
-      style={{ background: theme.foreground, cornerRadius: 1 }}
-    />
-  );
   return (
     <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
       {fraction > 0 ? <View layout={{ flex: fraction }} /> : null}
-      {props.notched ? (
-        <View layout={{ width: 6, justifyContent: "space-between" }}>
-          {[0, 1].map((edge) => (
-            <View
-              key={edge}
-              layout={{ height: 6, alignItems: "center", paddingTop: 1, paddingBottom: 1 }}
-              style={{ background: theme.groupedCard }}
-            >
-              {mark}
-            </View>
-          ))}
-        </View>
-      ) : (
+      <View
+        layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
+        style={{ background: theme.groupedCard }}
+      >
         <View
-          layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
-          style={{ background: theme.groupedCard }}
-        >
-          {mark}
-        </View>
-      )}
+          layout={{ width: 2, flex: 1 }}
+          style={{ background: theme.foreground, cornerRadius: 1 }}
+        />
+      </View>
       {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
     </View>
   );
@@ -288,7 +271,6 @@ function PoolWindowRow(props: {
               ) : null}
               <PaceTick
                 timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-                notched={!single}
               />
             </>
           );

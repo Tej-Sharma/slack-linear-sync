@@ -16,68 +16,57 @@ import {
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  type AuthAccessStreamEvent,
-} from "@t3tools/contracts/auth";
-import {
   AuthSessionId,
+  CALM_HOST_PRESSURE,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadFamily,
   EnvironmentId,
   EventId,
+  GitManagerError,
   MessageId,
   ProjectId,
   ThreadId,
   TurnItemId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderSessionId,
   RunId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-} from "@t3tools/contracts/environment";
-import { GitManagerError } from "@t3tools/contracts/git";
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ThreadFamily,
+  WS_METHODS,
+  WsRpcGroup,
+  WsServerRefreshProvidersRpc,
+  WsSubscribeServerConfigRpc,
   isListedThreadLineage,
   OrchestrationV2ThreadStreamItem,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerConfigStreamEvent,
+  ServerSettingsUpdateResult,
+  applyServerProviderDeltas,
+  applyServerSettingsWirePatch,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
+  type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderSession,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
-import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
-import {
-  WS_METHODS,
-  WsRpcGroup,
-  WsServerRefreshProvidersRpc,
-  WsSubscribeServerConfigRpc,
-} from "@t3tools/contracts/rpc";
-import {
-  ServerConfigStreamEvent,
-  applyServerProviderDeltas,
-  expandCompactServerConfig,
-  expandProviderModelCapabilities,
-  serverConfigSnapshotDigest,
+  type OrchestrationProjectShell,
+  type ProviderOptionDescriptor,
   type ServerProvider,
-} from "@t3tools/contracts/server";
-import {
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  ServerSettingsUpdateResult,
-  applyServerSettingsWirePatch,
-} from "@t3tools/contracts/settings";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
@@ -89,6 +78,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -96,27 +86,19 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as Headers from "effect/http/Headers";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
+import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import type * as Rpc from "effect/rpc/Rpc";
-import * as RpcGroup from "effect/rpc/RpcGroup";
-import * as RpcMessage from "effect/rpc/RpcMessage";
-import * as RpcSerialization from "effect/rpc/RpcSerialization";
-import * as RpcServer from "effect/rpc/RpcServer";
+import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as SqlError from "effect/sql/SqlError";
 import {
   applyShellStreamEvents,
   mergeShellSnapshotProjects,
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 
-import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
-import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
+import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import {
   applyThreadStreamItem,
   initialThreadStreamState,
@@ -151,18 +133,10 @@ import * as EventSink from "./orchestration-v2/EventSink.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
-import {
-  makeMessage,
-  makeProviderSession,
-  makeThread,
-  makeTurnItem,
-  messageUpdatedEvent,
-  threadCreatedEvent,
-  turnItemUpdatedEvent,
-} from "../testkit/PersistenceFixtures.ts";
 import {
   sameProvidersIgnoringCheckedAt,
   subscribeOrchestrationV2Shell,
@@ -381,6 +355,35 @@ const makeTestProviderInstance = (overrides: Partial<ProviderInstance> = {}): Pr
   };
 };
 
+const makeTestAppThread = (
+  overrides: Partial<OrchestrationV2AppThread> & { readonly id: ThreadId },
+): OrchestrationV2AppThread => {
+  const instanceId = overrides.providerInstanceId ?? ProviderInstanceId.make("codex");
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    projectId: ProjectId.make("project:test"),
+    title: overrides.id,
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "default" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: overrides.id },
+    forkedFrom: null,
+    createdAt: TEST_DEFAULT_DATE,
+    updatedAt: TEST_DEFAULT_DATE,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    ...overrides,
+  };
+};
+
 const pickWsRpcs = <
   const Tags extends ReadonlyArray<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES>,
 >(
@@ -493,9 +496,8 @@ const makeLayerConfigSources = () => {
 
 const layerConfigSources = makeLayerConfigSources();
 
-const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics()) =>
+const layerServerConfigRpcServices = (id: string) =>
   Layer.mergeAll(
-    Layer.succeed(AnalyticsService, analytics),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({
@@ -653,7 +655,6 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
     const sql = yield* SqlClient.SqlClient;
     const threadId = ThreadId.make("thread:streaming-replay");
     const now = "2026-10-27T00:00:00.000Z";
-    const at = DateTime.makeUnsafe(now);
     const insert = (version: number, text: string, streaming: boolean) => sql<{
       sequence: number;
     }>`
@@ -662,13 +663,20 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
         occurred_at, actor_kind, payload_json, metadata_json, application_event_version
       ) VALUES (
         ${`streaming-replay:${version}`}, 'thread', ${threadId}, ${version}, 'message.updated',
-        ${now}, 'server', ${JSON.stringify(
-          makeMessage(threadId, MessageId.make("message:streaming-replay"), at, {
-            creationSource: "web",
-            text,
-            streaming,
-          }),
-        )}, '{}', 2
+        ${now}, 'server', ${JSON.stringify({
+          createdBy: "agent",
+          creationSource: "web",
+          id: "message:streaming-replay",
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "assistant",
+          text,
+          attachments: [],
+          streaming,
+          createdAt: now,
+          updatedAt: now,
+        })}, '{}', 2
       ) RETURNING sequence
     `;
     yield* insert(0, "H", true);
@@ -866,11 +874,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         ["thread.updated", longGapHead, "thread:active"],
       ],
     );
-    assert.deepEqual(longGapItems.at(-1), {
-      kind: "synchronized",
-      throughSequence: longGapHead,
-      eventLogId: store.eventLogId,
-    });
+    assert.deepEqual(longGapItems.at(-1), { kind: "synchronized", throughSequence: longGapHead });
     assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
@@ -882,7 +886,6 @@ it.effect(
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-10-27T00:00:00.000Z";
-      const at = DateTime.makeUnsafe(now);
       const subagentId = ThreadId.make("thread:filtered-subagent");
       const projectId = ProjectId.make("project:filtered-replay");
       const project = makeTestProjectShell({
@@ -927,13 +930,20 @@ it.effect(
                   occurred_at, actor_kind, payload_json, metadata_json, application_event_version
                 ) VALUES (
                   ${`filtered-replay:subagent:${version}`}, 'thread', ${subagentId}, ${version},
-                  'message.updated', ${now}, 'server', ${JSON.stringify(
-                    makeMessage(subagentId, MessageId.make(`message:filtered:${version}`), at, {
-                      creationSource: "web",
-                      text: "delta",
-                      streaming: true,
-                    }),
-                  )}, '{}', 2
+                  'message.updated', ${now}, 'server', ${JSON.stringify({
+                    createdBy: "agent",
+                    creationSource: "web",
+                    id: `message:filtered:${version}`,
+                    threadId: subagentId,
+                    runId: null,
+                    nodeId: null,
+                    role: "assistant",
+                    text: "delta",
+                    attachments: [],
+                    streaming: true,
+                    createdAt: now,
+                    updatedAt: now,
+                  })}, '{}', 2
                 ) RETURNING sequence
               `;
               last = row!.sequence;
@@ -997,9 +1007,7 @@ it.effect(
           requestCompletionMarker: true,
         }),
       );
-      assert.deepEqual(firstResume, [
-        { kind: "synchronized", throughSequence: 10_900, eventLogId: store.eventLogId },
-      ]);
+      assert.deepEqual(firstResume, [{ kind: "synchronized", throughSequence: 10_900 }]);
 
       // Idle resume at highWater omits throughSequence.
       const idleResume = Array.from(
@@ -1009,7 +1017,7 @@ it.effect(
           requestCompletionMarker: true,
         }),
       );
-      assert.deepEqual(idleResume, [{ kind: "synchronized", eventLogId: store.eventLogId }]);
+      assert.deepEqual(idleResume, [{ kind: "synchronized" }]);
 
       // Full snapshot omits throughSequence on synchronized (snapshot already carries snapshotSequence).
       const fullSnapshot = Array.from(
@@ -1019,7 +1027,7 @@ it.effect(
       );
       assert.deepEqual(
         fullSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
-        [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
+        [{ kind: "snapshot" }, { kind: "synchronized" }],
       );
 
       // Old client omitting requestCompletionMarker receives no synchronized marker.
@@ -1050,7 +1058,7 @@ it.effect(
         ),
         [
           { kind: "project.updated", sequence: visible },
-          { kind: "synchronized", throughSequence: 11_001, eventLogId: store.eventLogId },
+          { kind: "synchronized", throughSequence: 11_001 },
         ],
       );
 
@@ -1143,7 +1151,7 @@ it.effect(
         ),
         [
           { kind: "project.updated", sequence: visible },
-          { kind: "synchronized", throughSequence: afterSecondGap, eventLogId: store.eventLogId },
+          { kind: "synchronized", throughSequence: afterSecondGap },
         ],
       );
 
@@ -1161,7 +1169,7 @@ it.effect(
         }),
       );
       assert.deepEqual(changesAllFiltered, [
-        { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
+        { kind: "synchronized", throughSequence: afterLongFiltered },
       ]);
 
       // Oversize event replay falls back to verified changed-key replay when covered, or refuses when not.
@@ -1181,7 +1189,7 @@ it.effect(
         ),
       );
       assert.deepEqual(oversizeCovered, [
-        { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
+        { kind: "synchronized", throughSequence: afterLongFiltered },
       ]);
 
       // Evicting the cursor from ShellChangeLog (> 50 distinct keys) forces snapshot-required or an
@@ -1224,7 +1232,7 @@ it.effect(
       );
       assert.deepEqual(
         evictedSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
-        [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
+        [{ kind: "snapshot" }, { kind: "synchronized" }],
       );
       const oversizeEvicted = Array.from(
         yield* runShell(
@@ -1250,7 +1258,6 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-12-05T00:00:00.000Z";
-      const at = DateTime.makeUnsafe(now);
       const versions = new Map<string, number>();
       const insert = (threadId: ThreadId, transcript = false) => {
         const version = versions.get(threadId) ?? 0;
@@ -1264,11 +1271,20 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             ${transcript ? "message.updated" : "provider-session.detached"}, ${now}, 'server',
             ${JSON.stringify(
               transcript
-                ? makeMessage(threadId, MessageId.make(`message:wake:${version}`), at, {
+                ? {
+                    createdBy: "agent",
                     creationSource: "web",
+                    id: `message:wake:${version}`,
+                    threadId,
+                    runId: null,
+                    nodeId: null,
+                    role: "assistant",
                     text: "Working",
+                    attachments: [],
                     streaming: true,
-                  })
+                    createdAt: now,
+                    updatedAt: now,
+                  }
                 : { providerSessionId: "session:wake", detachedAt: now },
             )}, '{}', 2
           ) RETURNING sequence
@@ -1447,11 +1463,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         const syncItem = items[0];
         const snapItem = items[1];
         const patchItem = items[2];
-        assert.deepEqual(syncItem, {
-          kind: "synchronized",
-          throughSequence: highWater,
-          eventLogId: store.eventLogId,
-        });
+        assert.deepEqual(syncItem, { kind: "synchronized", throughSequence: highWater });
         assert.isTrue(
           snapItem?.kind === "snapshot" &&
             snapItem.compactShell === true &&
@@ -1473,6 +1485,7 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
     const threadId = ThreadId.make("thread:shared-live");
     const messageId = MessageId.make("message:shared-live");
     const at = DateTime.makeUnsafe("2026-10-31T00:00:00.000Z");
+    const owner = { threadId, runId: null, nodeId: null, createdAt: at, updatedAt: at };
     // DateTime memoizes its formatted parts, so only the plain records are frozen.
     const freeze = <A>(value: A): A => {
       if (typeof value === "object" && value !== null && !DateTime.isDateTime(value)) {
@@ -1486,23 +1499,49 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       {
         sequence: 1,
         commandId: null,
-        event: messageUpdatedEvent(
-          "event:shared-live:message",
-          makeMessage(threadId, messageId, at, { text: "Done" }),
-        ),
+        event: {
+          id: EventId.make("event:shared-live:message"),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...owner,
+            id: messageId,
+            role: "assistant",
+            text: "Done",
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "provider",
+          },
+        },
       },
       {
         sequence: 2,
         commandId: null,
-        event: turnItemUpdatedEvent(
-          "event:shared-live:reply",
-          makeTurnItem(threadId, TurnItemId.make("item:shared-live:reply"), at, {
+        event: {
+          id: EventId.make("event:shared-live:reply"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...owner,
+            id: TurnItemId.make("item:shared-live:reply"),
             type: "assistant_message",
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            title: null,
+            status: "completed",
             messageId,
             text: "Done",
             streaming: false,
-          }),
-        ),
+            startedAt: at,
+            completedAt: at,
+          },
+        },
       },
     ];
     for (const entry of rawLive) {
@@ -1539,31 +1578,6 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
     });
     // The live buffer sizes each shared item once, not once per subscriber.
     assert.equal(serializedEvents, live.length);
-  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
-);
-
-it.effect("a thread subscription that reads a corrupt database reports the recovery advice", () =>
-  Effect.gen(function* () {
-    const cause = Object.assign(new Error("database disk image is malformed"), {
-      code: "ERR_SQLITE_ERROR",
-      errcode: 11,
-    });
-    const error = yield* subscribeOrchestrationV2Thread({
-      threadId: ThreadId.make("thread-corrupt"),
-    }).pipe(
-      provideServiceOverride(ThreadManagement.ThreadManagementService, {
-        ensureLegacyTranscript: () => Effect.void,
-        getThreadSnapshot: (threadId) =>
-          Effect.fail(
-            new Orchestrator.OrchestratorProjectionError({
-              threadId,
-              cause: new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause) }),
-            }),
-          ),
-      }),
-      Effect.flip,
-    );
-    assert.include(error.message, "SQLITE_CORRUPT");
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -1669,7 +1683,16 @@ it.live.each([
         markDisconnected: () => Effect.void,
         awaitInvalidation: () => Effect.never,
       }),
-      layerTestAnalytics,
+      AnalyticsService.layer.pipe(
+        Layer.provide(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Test",
+            limits: { telemetry: false },
+          }),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+      ),
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
     const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
     const context = yield* Layer.build(
@@ -2005,12 +2028,8 @@ it.effect(
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const off = { configuredTier: "off", effectiveTier: "off" } as const;
       const configRpcServices = Layer.mergeAll(
-        layerServerConfigRpcServices("config-delta-test", {
-          ...makeTestAnalytics(),
-          statusChanges: Stream.make(off),
-        }),
+        layerServerConfigRpcServices("config-delta-test"),
         overrideService(ExternalLauncher.ExternalLauncher, {
           resolveAvailableEditors: () =>
             Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
@@ -2074,11 +2093,6 @@ it.effect(
       const snapshotBytes = JSON.stringify(snapshot).length;
       yield* acknowledge;
 
-      const change = yield* Queue.take(responses);
-      if (change.type !== "settingsUpdated") return yield* Effect.die("Expected a settings update");
-      assert.deepEqual(change.payload.telemetry, off);
-      yield* acknowledge;
-
       yield* Deferred.succeed(finishRemote, undefined);
       const remoteEvent = yield* Queue.take(responses);
       assert.deepEqual(remoteEvent, {
@@ -2117,8 +2131,6 @@ it.effect(
       const recovered = yield* Queue.take(responses);
       if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
       assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
-      assert.deepEqual(recovered.config.observability.telemetry, off);
-      assert.isFalse(recovered.config.observability.relayTracingAllowed);
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
@@ -2232,10 +2244,16 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       slashCommands: [{ name: `${cwd.slice(1)}-command` }],
       skills: [],
     });
-    const provider = makeTestServerProvider({
+    const provider: ServerProvider = {
       instanceId,
       driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
       checkedAt: "2026-10-25T00:00:00.000Z",
+      models: [],
       slashCommands: [{ name: "machine-command", description: "A machine command" }],
       skills: [
         {
@@ -2249,7 +2267,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         snapshotFor("/a", "2026-10-25T00:00:00.000Z"),
         snapshotFor("/b", "2026-10-25T00:00:00.000Z"),
       ],
-    });
+    };
     let scansCwd = true;
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
@@ -2600,9 +2618,14 @@ it.effect(
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("claudeAgent");
       const hubId = UsageLimitSourceId.make("hub");
-      const initialProvider = makeTestServerProvider({
+      const initialProvider: ServerProvider = {
         instanceId,
         driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
         checkedAt: "2026-10-25T00:00:00.000Z",
         models: Array.from({ length: 40 }, (_, index) => ({
           slug: `model-${index}`,
@@ -2633,7 +2656,7 @@ it.effect(
           checkedAt: "2026-10-25T00:00:00.000Z",
           message: null,
         },
-      });
+      };
       const initialSource: UsageLimitSourceSnapshot = {
         id: hubId,
         kind: "cliproxy",
@@ -3007,17 +3030,29 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     const detached = { providerSessionId: "session:deleted-resume", detachedAt: now };
     yield* insert(0, "provider-session.detached", detached);
     yield* insert(1, "provider-session.detached", detached);
-    yield* insert(
-      2,
-      "thread.deleted",
-      makeThread(threadId, DateTime.makeUnsafe(now), {
-        projectId: ProjectId.make("project:deleted-resume"),
-        title: "Deleted",
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
-        runtimeMode: "approval-required",
-        deletedAt: DateTime.makeUnsafe(now),
-      }),
-    );
+    yield* insert(2, "thread.deleted", {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: "project:deleted-resume",
+      title: "Deleted",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "default" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: now,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+    });
 
     const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
       Effect.flatMap(Stream.runCollect),
@@ -3052,30 +3087,64 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
         ...event,
       } as OrchestrationV2DomainEvent,
     });
-    const makeReply = (text: string, streaming: boolean, updatedAt: DateTime.Utc) =>
-      makeMessage(threadId, messageId, now, { text, streaming, updatedAt });
-    const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) =>
-      makeTurnItem(threadId, itemId, updatedAt, {
-        type: "assistant_message",
-        status: streaming ? "running" : "completed",
-        startedAt: now,
-        messageId,
-        text,
-        streaming,
-      });
-    const makeToolItem = (id: string, ordinal: number) =>
-      makeTurnItem(threadId, TurnItemId.make(id), now, {
-        type: "command_execution",
-        ordinal,
-        title: "Check",
-        input: "pwd",
-        exitCode: 0,
-      });
+    const makeMessage = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+      id: messageId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      role: "assistant" as const,
+      text,
+      attachments: [],
+      streaming,
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      createdAt: now,
+      updatedAt,
+    });
+    const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+      id: itemId,
+      type: "assistant_message" as const,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? ("running" as const) : ("completed" as const),
+      title: null,
+      startedAt: now,
+      completedAt: streaming ? null : updatedAt,
+      updatedAt,
+      messageId,
+      text,
+      streaming,
+    });
+    const makeToolItem = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      type: "command_execution" as const,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: "Check",
+      input: "pwd",
+      exitCode: 0,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
     const liveEvents: ReadonlyArray<OrchestrationV2StoredEvent> = [
       stored(1, {
         type: "message.updated",
         occurredAt: now,
-        payload: makeReply("Hel", true, now),
+        payload: makeMessage("Hel", true, now),
       }),
       stored(2, {
         type: "turn-item.updated",
@@ -3091,7 +3160,7 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
       stored(4, {
         type: "message.updated",
         occurredAt: later,
-        payload: makeReply("Hello", true, later),
+        payload: makeMessage("Hello", true, later),
       }),
       stored(5, {
         type: "turn-item.updated",
@@ -3106,7 +3175,7 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
       stored(7, {
         type: "message.updated",
         occurredAt: later,
-        payload: makeReply("Hello!", false, later),
+        payload: makeMessage("Hello!", false, later),
       }),
       stored(8, {
         type: "turn-item.updated",
@@ -3182,14 +3251,25 @@ it.effect(
       const itemId = TurnItemId.make("item:reasoning-compact-delta");
       // Longer than the compaction threshold, so the settled body would become a preview.
       const streamedText = "Reasoning step that keeps going. ".repeat(10);
-      const reasoning = (text: string, streaming: boolean, updatedAt: DateTime.Utc) =>
-        makeTurnItem(threadId, itemId, updatedAt, {
-          type: "reasoning",
-          status: streaming ? "running" : "completed",
-          startedAt: now,
-          text,
-          streaming,
-        });
+      const reasoning = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: itemId,
+        type: "reasoning" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: streaming ? ("running" as const) : ("completed" as const),
+        title: null,
+        startedAt: now,
+        completedAt: streaming ? null : updatedAt,
+        updatedAt,
+        text,
+        streaming,
+      });
       const events = [
         { occurredAt: now, payload: reasoning(streamedText, true, now) },
         { occurredAt: later, payload: reasoning(`${streamedText}Final tail.`, false, later) },
@@ -3267,25 +3347,59 @@ it.effect(
       const projectId = ProjectId.make("project:text-deltas-resume");
       const messageId = MessageId.make("message:text-deltas-resume");
       const itemId = TurnItemId.make("item:text-deltas-resume");
-      const makeReply = (text: string, streaming: boolean, updatedAt: DateTime.Utc) =>
-        makeMessage(threadId, messageId, t0, { text, streaming, updatedAt });
-      const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) =>
-        makeTurnItem(threadId, itemId, updatedAt, {
-          type: "assistant_message",
-          status: streaming ? "running" : "completed",
-          startedAt: t0,
-          messageId,
-          text,
-          streaming,
-        });
-      const makeToolItem = (id: string, ordinal: number, updatedAt: DateTime.Utc) =>
-        makeTurnItem(threadId, TurnItemId.make(id), updatedAt, {
-          type: "command_execution",
-          ordinal,
-          title: `Check ${ordinal}`,
-          input: "pwd",
-          exitCode: 0,
-        });
+      const makeMessage = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "assistant" as const,
+        text,
+        attachments: [],
+        streaming,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        createdAt: t0,
+        updatedAt,
+      });
+      const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: itemId,
+        type: "assistant_message" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: streaming ? ("running" as const) : ("completed" as const),
+        title: null,
+        startedAt: t0,
+        completedAt: streaming ? null : updatedAt,
+        updatedAt,
+        messageId,
+        text,
+        streaming,
+      });
+      const makeToolItem = (id: string, ordinal: number, updatedAt: DateTime.Utc) => ({
+        id: TurnItemId.make(id),
+        type: "command_execution" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: `Check ${ordinal}`,
+        input: "pwd",
+        exitCode: 0,
+        startedAt: updatedAt,
+        completedAt: updatedAt,
+        updatedAt,
+      });
 
       let streamVersion = 0;
       const persistEvent = (
@@ -3293,7 +3407,7 @@ it.effect(
           | {
               readonly type: "message.updated";
               readonly occurredAt: DateTime.Utc;
-              readonly payload: ReturnType<typeof makeReply>;
+              readonly payload: ReturnType<typeof makeMessage>;
             }
           | {
               readonly type: "turn-item.updated";
@@ -3321,7 +3435,7 @@ it.effect(
       yield* persistEvent({
         type: "message.updated",
         occurredAt: t0,
-        payload: makeReply("Hel", true, t0),
+        payload: makeMessage("Hel", true, t0),
       });
       yield* persistEvent({
         type: "turn-item.updated",
@@ -3337,12 +3451,24 @@ it.effect(
         {
           sequence: initialHighWater + 1,
           commandId: null,
-          event: messageUpdatedEvent("resume-delta:3", makeReply("Hello", true, t1)),
+          event: {
+            id: EventId.make("resume-delta:3"),
+            threadId,
+            type: "message.updated",
+            occurredAt: t1,
+            payload: makeMessage("Hello", true, t1),
+          },
         },
         {
           sequence: initialHighWater + 2,
           commandId: null,
-          event: turnItemUpdatedEvent("resume-delta:4", makeReplyItem("Hello", true, t1)),
+          event: {
+            id: EventId.make("resume-delta:4"),
+            threadId,
+            type: "turn-item.updated",
+            occurredAt: t1,
+            payload: makeReplyItem("Hello", true, t1),
+          },
         },
       ];
 
@@ -3379,7 +3505,7 @@ it.effect(
       yield* persistEvent({
         type: "message.updated",
         occurredAt: t1,
-        payload: makeReply("Hello", true, t1),
+        payload: makeMessage("Hello", true, t1),
       });
       const dropSequence = yield* persistEvent({
         type: "turn-item.updated",
@@ -3390,7 +3516,7 @@ it.effect(
       yield* persistEvent({
         type: "message.updated",
         occurredAt: t2,
-        payload: makeReply("Hello, ", true, t2),
+        payload: makeMessage("Hello, ", true, t2),
       });
       yield* persistEvent({
         type: "turn-item.updated",
@@ -3405,7 +3531,7 @@ it.effect(
       yield* persistEvent({
         type: "message.updated",
         occurredAt: t3,
-        payload: makeReply("Hello, world", true, t3),
+        payload: makeMessage("Hello, world", true, t3),
       });
       yield* persistEvent({
         type: "turn-item.updated",
@@ -3423,18 +3549,24 @@ it.effect(
         {
           sequence: replayEndSequence + 1,
           commandId: null,
-          event: messageUpdatedEvent(
-            "resume-delta:live-msg",
-            makeReply("Hello, world!", false, t4),
-          ),
+          event: {
+            id: EventId.make("resume-delta:live-msg"),
+            threadId,
+            type: "message.updated",
+            occurredAt: t4,
+            payload: makeMessage("Hello, world!", false, t4),
+          },
         },
         {
           sequence: replayEndSequence + 2,
           commandId: null,
-          event: turnItemUpdatedEvent(
-            "resume-delta:live-item",
-            makeReplyItem("Hello, world!", false, t4),
-          ),
+          event: {
+            id: EventId.make("resume-delta:live-item"),
+            threadId,
+            type: "turn-item.updated",
+            occurredAt: t4,
+            payload: makeReplyItem("Hello, world!", false, t4),
+          },
         },
       ];
 
@@ -3477,7 +3609,13 @@ it.effect(
         );
 
       const initialProjection = makeEmptyThreadProjection(
-        makeThread(threadId, t0, { projectId, title: "Resume delta test" }),
+        makeTestAppThread({
+          id: threadId,
+          projectId,
+          title: "Resume delta test",
+          createdAt: t0,
+          updatedAt: t0,
+        }),
       );
       const seed = applyThreadStreamItem(initialThreadStreamState, {
         kind: "snapshot",
@@ -3741,19 +3879,30 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   const sink = yield* EventSink.EventSinkV2;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
   const parentThreadId = input.parentThreadId ?? null;
-  const baseThread = makeThread(input.id, now, {
+  const baseThread = makeTestAppThread({
+    id: input.id,
     projectId: input.projectId,
+    title: `Thread ${input.id}`,
     providerInstanceId: input.instanceId,
     modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
+    runtimeMode: "full-access",
     worktreePath: input.worktreePath ?? null,
     lineage: {
       parentThreadId,
       relationshipToParent: parentThreadId === null ? null : "subagent",
       rootThreadId: input.rootThreadId ?? input.id,
     },
+    createdAt: now,
+    updatedAt: now,
   });
   const events: Array<OrchestrationV2DomainEvent> = [
-    threadCreatedEvent(`${input.id}:created`, baseThread),
+    {
+      id: EventId.make(`${input.id}:created`),
+      type: "thread.created",
+      threadId: input.id,
+      occurredAt: now,
+      payload: baseThread,
+    },
   ];
   if (input.archived === true) {
     events.push({
@@ -4074,18 +4223,24 @@ it.effect(
         count: number,
         optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>,
         checkedAt = "2026-11-01T00:00:00.000Z",
-      ) =>
-        makeTestServerProvider({
-          instanceId: ProviderInstanceId.make(instanceId),
-          driver: ProviderDriverKind.make(driver),
-          checkedAt,
-          models: Array.from({ length: count }, (_, index) => ({
-            slug: `${driver}-model-${index}`,
-            name: `${driver} Model ${index}`,
-            isCustom: false,
-            capabilities: { optionDescriptors },
-          })),
-        });
+      ): ServerProvider => ({
+        instanceId: ProviderInstanceId.make(instanceId),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: Array.from({ length: count }, (_, index) => ({
+          slug: `${driver}-model-${index}`,
+          name: `${driver} Model ${index}`,
+          isCustom: false,
+          capabilities: { optionDescriptors },
+        })),
+        slashCommands: [],
+        skills: [],
+      });
 
       const initialProviders: ReadonlyArray<ServerProvider> = [
         makeProvider("claudeAgent", "claudeAgent", 10, claudeOptions),
@@ -4386,10 +4541,15 @@ it.effect(
           ],
         },
       ];
-      const providers = [
-        makeTestServerProvider({
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
           instanceId: ProviderInstanceId.make("claudeAgent"),
           driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
           checkedAt: "2026-11-01T00:00:00.000Z",
           models: [
             {
@@ -4405,7 +4565,9 @@ it.effect(
               capabilities: { optionDescriptors: sharedOptions },
             },
           ],
-        }),
+          slashCommands: [],
+          skills: [],
+        },
       ];
 
       const missingEvents = yield* Queue.unbounded<
@@ -4579,114 +4741,6 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
-it.effect(
-  "subscribeServerConfig replies with snapshotUnchanged when knownConfigDigest matches, continues streaming settingsPatched, and resends full snapshot when settings change",
-  () =>
-    Effect.gen(function* () {
-      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
-      const services = Layer.mergeAll(
-        layerServerConfigRpcServices("known-config-digest-test"),
-        overrideService(ProviderRegistry.ProviderRegistry, {
-          getProviders: Effect.succeed([]),
-          streamChanges: Stream.never,
-        }),
-      );
-      const coldId = RpcMessage.RequestId("config-cold");
-      const unchangedId = RpcMessage.RequestId("config-unchanged");
-      const changedId = RpcMessage.RequestId("config-changed");
-      const makeEvents = () => Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
-      const [coldEvents, unchangedEvents, changedEvents] = yield* Effect.all([
-        makeEvents(),
-        makeEvents(),
-        makeEvents(),
-      ]);
-      const unaryReplies = yield* Queue.unbounded<
-        readonly [string, CompactConfigRpcSuccess],
-        CompactConfigRpcError
-      >();
-      const streamQueues = new Map([
-        [coldId, coldEvents],
-        [unchangedId, unchangedEvents],
-        [changedId, changedEvents],
-      ]);
-      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
-        ...WS_RPC_SERVER_OPTIONS,
-        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
-      }).pipe(
-        Effect.provide(
-          makeServerConfigRpcLayer("known-config-digest", scopes).pipe(
-            Layer.provide(services),
-            Layer.merge(RpcAuthorization.layer(scopes)),
-          ),
-        ),
-      );
-      const compactOptions = {
-        keybindingsOverridesOnly: true,
-        keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
-        modelCapabilityProfiles: true,
-        sparseSettings: true,
-        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
-        providerStatusDeltas: true,
-        checkStampDeltas: true,
-        discoveryDeltas: true,
-      };
-      const subscribe = (id: RpcMessage.RequestId, knownConfigDigest?: string) =>
-        server.write(0, {
-          _tag: "Request",
-          id,
-          tag: WS_METHODS.subscribeServerConfig,
-          payload: knownConfigDigest ? { ...compactOptions, knownConfigDigest } : compactOptions,
-          headers: Headers.empty,
-        });
-
-      yield* subscribe(coldId);
-      const coldBootstrap = yield* Queue.take(coldEvents);
-      assert.equal(coldBootstrap.type, "compactSnapshot");
-      if (coldBootstrap.type !== "compactSnapshot") return;
-      const heldConfig = {
-        ...expandCompactServerConfig(coldBootstrap.config),
-        keybindings: mergeWithDefaultKeybindings(coldBootstrap.config.keybindings),
-      };
-      yield* server.write(0, { _tag: "Interrupt", requestId: coldId, interruptors: [] });
-
-      const digest = serverConfigSnapshotDigest(heldConfig);
-      yield* subscribe(unchangedId, digest);
-      const unchangedBootstrap = yield* Queue.take(unchangedEvents);
-      assert.equal(unchangedBootstrap.type, "snapshotUnchanged");
-      if (unchangedBootstrap.type !== "snapshotUnchanged") return;
-      yield* server.write(0, { _tag: "Ack", requestId: unchangedId });
-
-      yield* server.write(0, {
-        _tag: "Request",
-        id: RpcMessage.RequestId("update-after-unchanged"),
-        tag: WS_METHODS.serverUpdateSettings,
-        payload: {
-          patch: { defaultAutoPull: true },
-          sparseResult: true,
-          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
-        },
-        headers: Headers.empty,
-      });
-      yield* takeSettingsUpdateReply(unaryReplies);
-      const liveSettingsEvent = yield* Queue.take(unchangedEvents);
-      assert.equal(liveSettingsEvent.type, "settingsPatched");
-      if (liveSettingsEvent.type === "settingsPatched") {
-        assert.isTrue(
-          applyServerSettingsWirePatch(heldConfig.settings, liveSettingsEvent.payload)
-            .defaultAutoPull,
-        );
-      }
-      yield* server.write(0, { _tag: "Interrupt", requestId: unchangedId, interruptors: [] });
-
-      yield* subscribe(changedId, digest);
-      const changedBootstrap = yield* Queue.take(changedEvents);
-      assert.equal(changedBootstrap.type, "compactSnapshot");
-      if (changedBootstrap.type !== "compactSnapshot") return;
-      assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
-      yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
-    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
-);
-
 const targetedProjectionRpcs = pickWsRpcs([ORCHESTRATION_V2_WS_METHODS.getThreadProjection]);
 
 it.effect(
@@ -4697,16 +4751,119 @@ it.effect(
       const threadId = ThreadId.make("thread-targeted-projection");
       const projectId = ProjectId.make("project-targeted-projection");
       const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-      const thread = makeThread(threadId, now, {
+      const thread = makeTestAppThread({
+        id: threadId,
         projectId,
         title: "Targeted",
         providerInstanceId,
         modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-5" },
+        runtimeMode: "full-access",
+        createdAt: now,
+        updatedAt: now,
       });
-      const session = makeProviderSession(ProviderSessionId.make("session-targeted"), now, {
+      const session: OrchestrationV2ProviderSession = {
+        id: ProviderSessionId.make("session-targeted"),
         driver: ProviderDriverKind.make("claudeAgent"),
         providerInstanceId,
-      });
+        status: "ready",
+        cwd: "/workspace/targeted",
+        model: "claude-sonnet-4-5",
+        capabilities: {
+          sessions: {
+            supportsMultipleProviderThreadsPerSession: false,
+            supportsModelSwitchInSession: false,
+            supportsProviderSwitchingViaHandoff: false,
+            supportsRuntimeModeSwitchInSession: false,
+            pendingRequestsSurviveRestart: false,
+          },
+          threads: {
+            canCreateEmptyThread: false,
+            canReadThreadSnapshot: false,
+            canRollbackThread: false,
+            canForkThread: false,
+            canForkFromTurn: false,
+            canForkFromSubagentThread: false,
+            exposesNativeThreadId: false,
+          },
+          turns: {
+            exposesNativeTurnId: false,
+            emitsTurnStarted: false,
+            emitsTurnCompleted: false,
+            supportsInterrupt: false,
+            supportsActiveSteering: false,
+            supportsSteeringByInterruptRestart: false,
+            supportsQueuedMessages: false,
+            terminalStatusQuality: "none",
+          },
+          streaming: {
+            streamsAssistantText: false,
+            streamsReasoning: false,
+            streamsToolOutput: false,
+            streamsPlanText: false,
+            emitsMessageCompleted: false,
+          },
+          tools: {
+            exposesToolItemIds: false,
+            emitsToolStarted: false,
+            emitsToolCompleted: false,
+            emitsToolOutput: false,
+            supportsMcpTools: false,
+            supportsDynamicToolCallbacks: false,
+          },
+          approvals: {
+            supportsCommandApproval: false,
+            supportsFileReadApproval: false,
+            supportsFileChangeApproval: false,
+            supportsApplyPatchApproval: false,
+            approvalsHaveNativeRequestIds: false,
+            approvalCallbacksAreLiveOnly: false,
+            approvalsCanOriginateFromSubagents: false,
+          },
+          planning: {
+            emitsPlanUpdated: false,
+            emitsTodoList: false,
+            emitsProposedPlan: false,
+            supportsStructuredQuestions: false,
+            planDeltasHaveItemIds: false,
+          },
+          subagents: {
+            supportsSubagents: false,
+            exposesSubagentThreadIds: false,
+            emitsSubagentLifecycle: false,
+            canWaitForSubagents: false,
+            canCloseSubagents: false,
+            canForkSubagentThread: false,
+          },
+          context: {
+            acceptsSystemContext: false,
+            acceptsDeveloperContext: false,
+            acceptsSyntheticUserContext: false,
+            canGenerateSummaries: false,
+            canConsumeHandoffSummaries: false,
+            supportsDeltaHandoff: false,
+            supportsFullThreadHandoff: false,
+            maxRecommendedHandoffChars: null,
+          },
+          checkpointing: {
+            appCanCheckpointFilesystem: false,
+            supportsNestedCheckpointScopes: false,
+            providerCanRollbackConversation: false,
+            providerRollbackReturnsSnapshot: false,
+            providerCanReadConversationSnapshot: false,
+          },
+          identity: {
+            nativeThreadIds: "none",
+            nativeTurnIds: "none",
+            nativeItemIds: "none",
+            nativeRequestIds: "none",
+          },
+          runtimePolicy: { enforcement: "client-boundary" },
+        },
+        extensionStatuses: [],
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
       const subagentA: OrchestrationV2Subagent = {
         id: NodeId.make("subagent-a"),
         threadId,
@@ -4761,33 +4918,83 @@ it.effect(
         capturedAt: now,
       };
       const messageId = MessageId.make("msg-1");
-      const userTurnItem = makeTurnItem(threadId, TurnItemId.make("item-msg-1"), now, {
-        type: "user_message",
+      const userTurnItem = {
         createdBy: "user",
         creationSource: "web",
+        id: TurnItemId.make("item-msg-1"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
         messageId,
         inputIntent: "turn_start",
         text: "Heavy history message",
         attachments: [],
-      });
-      const checkpointTurnItem = makeTurnItem(threadId, TurnItemId.make("item-checkpoint-1"), now, {
-        type: "checkpoint",
+      } as const;
+      const checkpointTurnItem = {
+        createdBy: "system",
+        creationSource: "server",
+        id: TurnItemId.make("item-checkpoint-1"),
+        threadId,
+        runId: null,
         nodeId: NodeId.make("node-root"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
         ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "checkpoint",
         checkpointId: checkpoint.id,
         scopeId: scope.id,
         files: checkpoint.files,
-      });
+      } as const;
       const fullProjection: OrchestrationV2ThreadProjection = {
-        ...makeEmptyThreadProjection(thread),
+        thread,
+        runs: [],
+        attempts: [],
+        nodes: [],
         subagents: [subagentA, subagentB],
         providerSessions: [session],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
         messages: [
-          makeMessage(threadId, messageId, now, { role: "user", text: "Heavy history message" }),
+          {
+            createdBy: "user",
+            creationSource: "web",
+            id: messageId,
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "Heavy history message",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
         ],
+        plans: [],
         turnItems: [userTurnItem, checkpointTurnItem],
         checkpointScopes: [scope],
         checkpoints: [checkpoint],
+        contextHandoffs: [],
+        contextTransfers: [],
         visibleTurnItems: [
           {
             position: 0,
@@ -4804,6 +5011,7 @@ it.effect(
             item: checkpointTurnItem,
           },
         ],
+        updatedAt: now,
       };
       const recordCalls: Array<{
         readonly fields: ReadonlyArray<string>;

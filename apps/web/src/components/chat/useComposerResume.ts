@@ -1,8 +1,12 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import {
+  type EnvironmentId,
+  type ProviderInteractionMode,
+  type RunId,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,

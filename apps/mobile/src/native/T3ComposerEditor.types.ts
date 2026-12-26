@@ -1,6 +1,5 @@
 import type { SelectableMarkdownModel } from "./SelectableMarkdownText.types";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { OrchestrationMessageContext, ServerProviderSkill } from "@t3tools/contracts";
 import type { Ref } from "react";
 import type { StyleProp, TextStyle, ViewStyle } from "react-native";
 

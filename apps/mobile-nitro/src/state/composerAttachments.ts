@@ -1,22 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
-  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
-  type AttachmentAddition,
-  beginAttachmentAddition,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
-  endAttachmentAddition,
   fileAttachmentTooLargeMessage,
-  insertInAddedOrder,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
@@ -24,32 +18,25 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
 import {
-  encodeSpeechWav,
-  m4aRecordingName,
-  type SelectableAudioModel,
-  voiceMessageDuration,
-} from "@t3tools/shared/speech";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
+  AuthOrchestrationOperateScope,
   type ChatFileAttachment,
   type ChatImageAttachment,
+  type EnvironmentId,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-} from "@t3tools/contracts/chatAttachment";
-import type { ServerConfig } from "@t3tools/contracts/server";
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -87,115 +74,41 @@ type UploadRequest = {
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
 const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
-/** The outbox's unsent chats. Their uploads are held like a draft's, so a retry joins them. */
-export const unsentAttachmentsAtom = Atom.make<ReadonlyArray<Draft>>([]).pipe(Atom.keepAlive);
-export const draftAttachmentKeysAtom = Atom.map(draftsAtom, Object.keys);
 export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
-interface PendingImport {
-  readonly id: symbol;
-  readonly key: string;
-  /** Set once the import moved to another draft. */
-  readonly movedTo?: EnvironmentId;
-  /** What it brings in; "other" work edits the draft it started in and never leaves it. */
-  readonly kind: "paste" | "pick" | "other";
-}
 // A canceled edit and its replacement can use the same key while native copies are still running.
-const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom.keepAlive);
-const draftImportsPendingAtom = Atom.family((key: string) =>
-  Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
-);
-
-/** The draft an import's result belongs in now; null once that draft was discarded. */
-interface ImportTarget<Input extends { readonly environmentId?: EnvironmentId }> {
-  readonly key: string;
-  readonly environmentId: Input["environmentId"] | EnvironmentId;
-  /** Limits that counted a queued message's own attachments no longer apply. */
-  readonly moved: boolean;
-}
+const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray<symbol>>([]));
 
 // A picker can dismiss before its files have been copied into the draft.
-function trackImport<
-  Input extends { readonly key: string; readonly environmentId?: EnvironmentId },
-  Result,
->(
-  kind: PendingImport["kind"],
-  run: (
-    input: Input,
-    readTarget: () => ImportTarget<Input> | null,
-    addition: AttachmentAddition,
-  ) => Promise<Result>,
+function trackImport<Input extends { readonly key: string }, Result>(
+  run: (input: Input, isCurrent: () => boolean) => Promise<Result>,
 ) {
   return async (input: Input) => {
+    const pending = pendingImportsAtom(input.key);
+    const release = appAtomRegistry.mount(pending);
     const id = Symbol();
-    // What joins a draft while this import runs was added after it, so it goes behind it.
-    const addition = beginAttachmentAddition();
-    appAtomRegistry.update(pendingImportsAtom, (imports) => [
-      ...imports,
-      { id, key: input.key, kind },
-    ]);
+    appAtomRegistry.update(pending, (ids) => [...ids, id]);
     try {
-      return await run(
-        input,
-        () => {
-          const pending = appAtomRegistry.get(pendingImportsAtom).find((other) => other.id === id);
-          return pending === undefined
-            ? null
-            : {
-                key: pending.key,
-                environmentId: pending.movedTo ?? input.environmentId,
-                moved: pending.movedTo !== undefined,
-              };
-        },
-        addition,
-      );
+      return await run(input, () => appAtomRegistry.get(pending).includes(id));
     } finally {
-      endAttachmentAddition(addition);
-      appAtomRegistry.update(pendingImportsAtom, (imports) =>
-        imports.filter((other) => other.id !== id),
-      );
+      appAtomRegistry.update(pending, (ids) => ids.filter((other) => other !== id));
+      release();
     }
   };
 }
 
-function cancelDraftImports(key: string): void {
-  appAtomRegistry.update(pendingImportsAtom, (imports) =>
-    imports.filter((pending) => pending.key !== key),
-  );
-}
-
-/** Sends attachments still being imported into `from` to `to`, and cancels its other work. */
-export function moveDraftImports(from: string, to: string, environmentId: EnvironmentId): void {
-  appAtomRegistry.update(pendingImportsAtom, (imports) =>
-    imports.flatMap((pending) =>
-      pending.key !== from
-        ? [pending]
-        : pending.kind === "other"
-          ? []
-          : [{ ...pending, key: to, movedTo: environmentId }],
-    ),
-  );
-}
-
 /** Holds the draft's send until `run` settles, like an attachment import. */
 export function trackDraftImport<Result>(key: string, run: () => Promise<Result>) {
-  return trackImport("other", run)({ key });
+  return trackImport(run)({ key });
 }
 
 export function useDraftImportsPending(key: string): boolean {
-  return useAtomValue(draftImportsPendingAtom(key));
+  return useAtomValue(pendingImportsAtom(key)).length > 0;
 }
 
 export function draftImportsPending(key: string): boolean {
-  return appAtomRegistry.get(draftImportsPendingAtom(key));
-}
-
-/** Unlike a pick, which may still be an open picker with nothing chosen, a paste is content. */
-export function draftPastePending(key: string): boolean {
-  return appAtomRegistry
-    .get(pendingImportsAtom)
-    .some((pending) => pending.key === key && pending.kind === "paste");
+  return appAtomRegistry.get(pendingImportsAtom(key)).length > 0;
 }
 
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
@@ -376,49 +289,48 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
   );
 });
 
-// Draft and unsent attachments upload as soon as their environment is connected and operable,
-// like apps/mobile's composer upload worker; a send joins the running upload.
-const uploadRequestsAtom = Atom.make((get) => {
-  const disconnected = new Set<EnvironmentId>();
-  const drafts = [...Object.values(get(draftsAtom)), ...get(unsentAttachmentsAtom)];
-  const requests = drafts.flatMap(({ environmentId, attachments }): UploadRequest[] => {
+// Draft attachments upload as soon as their environment is connected and operable, like
+// apps/mobile's composer upload worker; a send joins the running upload.
+const uploadRequestsAtom = Atom.make((get) =>
+  Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
     // The session and prepared connection outlive a dropped socket (Android closes it while a
     // system picker covers the app), and an upload started before the reconnect fails to mint.
-    const config = get(serverEnvironment.configValueAtom(environmentId));
     const connected =
-      config !== null &&
       get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
       sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
       ) &&
       Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
-    if (!connected) disconnected.add(environmentId);
-    return attachments
-      .filter((attachment) => !connected || canUpload(attachment, config))
-      .map((attachment) => ({ environmentId, attachment }));
-  });
-  return { requests, disconnected };
-}).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    return attachments.map((attachment) => ({
+      startable: connected && canUpload(attachment, config),
+      request: { environmentId, attachment },
+    }));
+  }),
+).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
 
 let registry: ReturnType<typeof createRegistry> | null = null;
 function createRegistry() {
   const uploads = createAttachmentUploadRegistry<UploadRequest>({
     key: (request) => uploadKey(request.environmentId, request.attachment.id),
     environmentId: (request) => request.environmentId,
-    // Android's uploader waits only 10 seconds for an answer. On a slow line, several photos at
-    // once take longer than that, and none of them ever counts as uploaded.
-    concurrencyPerEnvironment: Platform.OS === "ios" ? ATTACHMENT_UPLOADS_PER_ENVIRONMENT : 1,
-    address: ({ environmentId }) =>
-      Option.getOrUndefined(
-        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      )?.httpBaseUrl,
+    concurrencyPerEnvironment: 3,
     upload: uploadAttachment,
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
+  // An upload that is running or done stays held while its environment reconnects, so the
+  // reconnect does not send it again.
+  const held = (entry: { readonly startable: boolean; readonly request: UploadRequest }) => {
+    if (entry.startable) return true;
+    const status = uploads.status(
+      uploadKey(entry.request.environmentId, entry.request.attachment.id),
+    );
+    return status?.status === "uploading" || status?.status === "ready";
+  };
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
-    ({ requests, disconnected }) => uploads.sync(requests, disconnected),
+    (entries) => uploads.sync(entries.filter(held).map((entry) => entry.request)),
     { immediate: true },
   );
   return uploads;
@@ -471,7 +383,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
-  cancelDraftImports(key);
+  appAtomRegistry.set(pendingImportsAtom(key), []);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
@@ -484,9 +396,9 @@ clearWhenEnvironmentRemoved((environmentId) => {
   }
 });
 
-/** Moves `from`'s attachments, and those still being imported, behind `to`'s, keeping their files and uploads. */
+/** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
-  moveDraftImports(from, to, environmentId);
+  appAtomRegistry.set(pendingImportsAtom(from), []);
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
   setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
@@ -575,11 +487,10 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   return yield* queue.upload(request);
 });
 
-/** Uploads the attachments and resolves their message references in order, or an error to show. */
+/** Uploads the attachments in order and resolves their message references, or an error to show. */
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
-  signal?: AbortSignal,
 ): Promise<
   | {
       readonly _tag: "Ready";
@@ -601,14 +512,10 @@ export async function uploadAttachmentsForSend(
     };
   }
   return Effect.runPromise(
-    Effect.forEach(
-      attachments,
-      (attachment) =>
-        uploadForSend({ environmentId, attachment }).pipe(
-          Effect.map((id) => attachmentReference(attachment, id)),
-        ),
-      // Joined all at once, so none is let go and starts over while the send waits for another.
-      { concurrency: "unbounded" },
+    Effect.forEach(attachments, (attachment) =>
+      uploadForSend({ environmentId, attachment }).pipe(
+        Effect.map((id) => attachmentReference(attachment, id)),
+      ),
     ).pipe(
       Effect.match({
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
@@ -620,7 +527,6 @@ export async function uploadAttachmentsForSend(
         }),
       }),
     ),
-    { signal },
   );
 }
 
@@ -655,84 +561,13 @@ const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND
 export async function addVoiceRecording(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
-  readonly path: string;
-  readonly driver: string | undefined;
-  readonly durationMillis: number | undefined;
-  readonly capabilities: object | undefined;
-  readonly selectableModels: readonly SelectableAudioModel[];
-  readonly decode: () => Promise<ArrayBuffer>;
+  readonly pcm: ArrayBuffer;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
-  // The recording has ended: what joins the draft while it is saved goes behind it.
-  const addition = beginAttachmentAddition();
-  try {
-    await saveVoiceRecording(input, addition);
-  } finally {
-    endAttachmentAddition(addition);
-  }
-}
-
-async function saveVoiceRecording(
-  input: Parameters<typeof addVoiceRecording>[0],
-  addition: AttachmentAddition,
-): Promise<void> {
-  const limit = clampFileAttachmentUploadBytes(input.maxBytes);
-  const name = m4aRecordingName(
-    input.path,
-    input.driver,
-    input.durationMillis,
-    Date.now(),
-    input.capabilities,
-    input.selectableModels,
-  );
-  const attachment = name
-    ? await copyM4aRecording(input.path, name, limit)
-    : await saveWavRecording(await input.decode(), limit);
-  const existing = readDraftAttachments(input.key);
-  if (
-    input.signal.aborted ||
-    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-  ) {
-    await t3Platform().removeCacheFiles(attachment.path);
-    if (input.signal.aborted) return;
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(ATTACHMENT_LIMIT_MESSAGE),
-    });
-  }
-  setDraft(input.key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
-}
-
-async function copyM4aRecording(
-  path: string,
-  name: string,
-  limit: number,
-): Promise<DraftAttachment> {
-  picker ??= new T3UIKit();
-  const [file] = (
-    await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1))
-  ).attachments;
-  if (!file) {
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(msg("This recording couldn’t be read. Try recording again.")),
-    });
-  }
-  if (file.sizeBytes > limit) {
-    await t3Platform().removeCacheFiles(file.path);
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
-    });
-  }
-  return { ...file, id: randomUUID(), kind: "file", name, mimeType: "audio/mp4" };
-}
-
-async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<DraftAttachment> {
-  const pcm = new Uint8Array(buffer);
+  const pcm = new Uint8Array(input.pcm);
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
@@ -741,6 +576,7 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   }
   const wav = encodeSpeechWav({ s16le: pcm });
   const name = `recording-${Date.now()}.wav`;
+  const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   if (wav.byteLength > limit) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
@@ -750,50 +586,48 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   const id = randomUUID();
   const path = `composer-attachments/${id}-${name}`;
   await t3Platform().writeCacheFileBytes(path, wav.buffer);
-  return {
-    id,
-    kind: "file",
-    path,
-    name,
-    mimeType: "audio/wav",
-    sizeBytes: wav.byteLength,
-    width: 0,
-    height: 0,
-    thumbnailPath: "",
-  };
+  const existing = readDraftAttachments(input.key);
+  if (
+    input.signal.aborted ||
+    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  ) {
+    await t3Platform().removeCacheFiles(path);
+    if (input.signal.aborted) return;
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(ATTACHMENT_LIMIT_MESSAGE),
+    });
+  }
+  setDraft(input.key, input.environmentId, [
+    ...existing,
+    {
+      id,
+      kind: "file",
+      path,
+      name,
+      mimeType: "audio/wav",
+      sizeBytes: wav.byteLength,
+      width: 0,
+      height: 0,
+      thumbnailPath: "",
+    },
+  ]);
 }
 
-const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
-
-/** The iOS editor stages a pasted document as `<uuid>-<name>` and a pasted image as `pasted-<uuid>.<extension>`. */
-function pastedFileName(stagedName: string): string | null {
-  return STAGED_PASTED_FILE_NAME.exec(stagedName)?.[1] ?? null;
-}
-
-/**
- * apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks,
- * and documents pasted from other iOS apps join it as files.
- */
-export const addPastedImages = trackImport("paste", importPastedImages);
+/** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
+export const addPastedImages = trackImport(importPastedImages);
 
 async function importPastedImages(
   input: {
     readonly key: string;
     readonly environmentId: EnvironmentId;
-    readonly existingCount: number;
     readonly fileURLs: ReadonlyArray<string>;
     readonly providerFailed: boolean;
     readonly onFailure: () => void;
   },
-  readTarget: () => ImportTarget<typeof input> | null,
-  addition: AttachmentAddition,
+  isCurrent: () => boolean,
 ): Promise<void> {
-  const pastesFiles = input.fileURLs.some(
-    (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
-  );
-  const title = pastesFiles
-    ? mNow(msg("Could not attach file"))
-    : mNow(msg("Could not paste images"));
+  const title = mNow(msg("Could not paste images"));
   const fail = (message: string) => {
     // Cancel the held send before trackImport releases the draft.
     input.onFailure();
@@ -801,8 +635,7 @@ async function importPastedImages(
   };
   const unreadable = msg("Some images could not be read.");
   if (input.fileURLs.length === 0) return fail(mNow(unreadable));
-  const draftLimit = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
-  const remaining = draftLimit - readDraftAttachments(input.key).length;
+  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
   if (remaining <= 0) return fail(mNow(ATTACHMENT_LIMIT_MESSAGE));
   const files = input.fileURLs.slice(0, remaining);
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
@@ -810,58 +643,38 @@ async function importPastedImages(
     picker ??= new T3UIKit();
     result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
   } catch {
-    if (readTarget()) fail(mNow(msg("Try again.")));
+    if (isCurrent()) fail(mNow(msg("Try again.")));
     return;
   }
-  const target = readTarget();
-  if (target === null) return discardAttachmentFiles(result.attachments);
+  if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
   if (input.fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
-  const failedFiles = result.failedNames.flatMap((name) => pastedFileName(name) ?? []);
   if (
     input.providerFailed ||
-    result.failedNames.length > failedFiles.length ||
-    result.attachments.length + failedFiles.length < files.length
+    result.failedNames.length > 0 ||
+    result.attachments.length < files.length
   ) {
     problems.push(mNow(unreadable));
   }
-  for (const name of failedFiles) problems.push(mNow(msg`Could not read '${{ name }}'.`));
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
-    const name = pastedFileName(picked.name) ?? picked.name;
-    const limit =
-      kind === "image"
-        ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        : clampFileAttachmentUploadBytes(maxUploadBytes ?? 0);
-    const problem =
-      kind === "file" && maxUploadBytes === undefined
-        ? mNow(msg("This server does not support file attachments."))
-        : picked.sizeBytes > limit
-          ? fileAttachmentTooLargeMessage(name, limit, mNow)
-          : null;
-    if (problem !== null) {
+    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
       rejected.push(picked);
+      const problem = fileAttachmentTooLargeMessage(
+        picked.name,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        mNow,
+      );
       if (!problems.includes(problem)) problems.push(problem);
       continue;
     }
-    accepted.push({ ...picked, name, kind, id: randomUUID() });
-  }
-  const current = readDraftAttachments(target.key);
-  const limit = target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit;
-  const available = Math.max(0, limit - current.length);
-  const kept = accepted.slice(0, available);
-  if (accepted.length > available) {
-    rejected.push(...accepted.slice(available));
-    const limitProblem = mNow(ATTACHMENT_LIMIT_MESSAGE);
-    if (!problems.includes(limitProblem)) problems.push(limitProblem);
+    accepted.push({ ...picked, kind, id: randomUUID() });
   }
   discardAttachmentFiles(rejected);
-  if (kept.length > 0) {
-    setDraft(target.key, target.environmentId, insertInAddedOrder(current, kept, addition));
+  if (accepted.length > 0) {
+    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
@@ -870,7 +683,7 @@ async function importPastedImages(
  * apps/mobile's onNativePasteText: a paste too long for the draft becomes a `pasted-text.txt`
  * attachment. Resolves false when the server cannot take it as a file, so the caller can insert it.
  */
-export const addPastedTextAttachment = trackImport("paste", importPastedText);
+export const addPastedTextAttachment = trackImport(importPastedText);
 
 async function importPastedText(
   input: {
@@ -880,17 +693,14 @@ async function importPastedText(
     /** A queued message being edited keeps its attachments outside the draft. */
     readonly existingAttachmentNames?: ReadonlyArray<string>;
   },
-  readTarget: () => ImportTarget<typeof input> | null,
-  addition: AttachmentAddition,
+  isCurrent: () => boolean,
 ): Promise<boolean> {
   const title = mNow(msg("Could not attach pasted text"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   if (maxUploadBytes === undefined) return false;
   const existing = readDraftAttachments(input.key);
-  const draftLimit =
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (input.existingAttachmentNames?.length ?? 0);
-  if (existing.length >= draftLimit) {
+  if (existing.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
@@ -909,77 +719,41 @@ async function importPastedText(
   try {
     await t3Platform().writeCacheFile(path, input.text);
   } catch {
-    if (readTarget()) void showAlert(title, mNow(msg("Try again.")));
+    if (isCurrent()) void showAlert(title, mNow(msg("Try again.")));
     return true;
   }
-  const target = readTarget();
-  const current = target === null ? EMPTY : readDraftAttachments(target.key);
-  if (
-    target === null ||
-    current.length >= (target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit)
-  ) {
+  if (!isCurrent()) {
     void t3Platform()
       .removeCacheFiles(path)
       .catch(() => undefined);
-    if (target) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  const pasted: DraftAttachment = {
-    id,
-    kind: "file",
-    path,
-    name,
-    mimeType: "text/plain;charset=utf-8",
-    sizeBytes,
-    width: 0,
-    height: 0,
-    thumbnailPath: "",
-    source: { _tag: "pasted-text" },
-  };
-  setDraft(target.key, target.environmentId, insertInAddedOrder(current, [pasted], addition));
+  setDraft(input.key, input.environmentId, [
+    ...readDraftAttachments(input.key),
+    {
+      id,
+      kind: "file",
+      path,
+      name,
+      mimeType: "text/plain;charset=utf-8",
+      sizeBytes,
+      width: 0,
+      height: 0,
+      thumbnailPath: "",
+      source: { _tag: "pasted-text" },
+    },
+  ]);
   return true;
 }
 
-const HTML_PREVIEW_COPIES = "attachment-previews/draft-html";
-
-/** Quick Look reads undeclared UTF-8 HTML as Windows-1252 unless it starts with a byte order mark. */
-async function draftPreviewPaths(
-  attachments: ReadonlyArray<DraftAttachment>,
-): Promise<Array<string>> {
-  const isHtml = (attachment: DraftAttachment) => filePreviewKind(attachment) === "html";
-  if (Platform.OS !== "ios" || !attachments.some(isHtml)) {
-    return attachments.map((attachment) => attachment.path);
-  }
-  // Quick Look reports no dismissal, so the copies stay until the next HTML preview.
-  await t3Platform()
-    .removeCacheFiles(HTML_PREVIEW_COPIES)
-    .catch(() => undefined);
-  return Promise.all(
-    attachments.map(async (attachment) => {
-      if (!isHtml(attachment)) return attachment.path;
-      try {
-        const bytes = await t3Platform().readCacheFileBytes(attachment.path);
-        const html = decodeUndeclaredUtf8Html(bytes);
-        if (html === null) return attachment.path;
-        const copy = `${HTML_PREVIEW_COPIES}/${attachment.id}.html`;
-        await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
-        return copy;
-      } catch {
-        return attachment.path;
-      }
-    }),
-  );
-}
-
 /** apps/mobile's draft attachment preview: Quick Look over the draft's files, from `id`. */
-export async function previewDraftAttachments(
+export function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
-): Promise<void> {
-  const paths = await draftPreviewPaths(attachments);
+): void {
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
-    paths,
+    attachments.map((attachment) => attachment.path),
     attachments.map((attachment) =>
       voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
     ),
@@ -994,17 +768,15 @@ export async function previewDraftAttachments(
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
  */
-export const pickDraftAttachments = trackImport("pick", importPickedAttachments);
+export const pickDraftAttachments = trackImport(importPickedAttachments);
 
 async function importPickedAttachments(
   input: {
     readonly key: string;
     readonly environmentId: EnvironmentId;
     readonly source: "media" | "camera" | "files";
-    readonly readExistingCount: () => number;
   },
-  readTarget: () => ImportTarget<typeof input> | null,
-  addition: AttachmentAddition,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -1017,19 +789,13 @@ async function importPickedAttachments(
     void showAlert(title, mNow(msg("This server does not support file attachments.")));
     return;
   }
-  const draftSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
-  const remaining = draftSlots - input.readExistingCount();
+  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
   picker ??= new T3UIKit();
-  // Android truncates document URIs before size validation. Keep the draft's import limit so
-  // an oversized file doesn't hide a later valid pick.
-  const options = pickerOptions(
-    source === "files" ? draftSlots : remaining,
-    clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
-  );
+  const options = pickerOptions(remaining, clampFileAttachmentUploadBytes(maxUploadBytes ?? 0));
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
@@ -1039,7 +805,7 @@ async function importPickedAttachments(
           ? await picker.takePhoto(options)
           : await picker.pickDocuments(options);
   } catch (error) {
-    if (!readTarget()) return;
+    if (!isCurrent()) return;
     if (source === "camera") return showCameraError(title, error);
     void showAlert(
       title,
@@ -1049,13 +815,7 @@ async function importPickedAttachments(
     );
     return;
   }
-  const target = readTarget();
-  if (target === null) return discardAttachmentFiles(result.attachments);
-  const current = readDraftAttachments(target.key);
-  const available =
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
-    current.length -
-    (target.moved ? 0 : input.readExistingCount());
+  if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
@@ -1065,7 +825,7 @@ async function importPickedAttachments(
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      accepted.length >= available
+      accepted.length >= remaining
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : kind === "video" && !options.includeVideos
           ? mNow(msg("Video attachments are unavailable here."))
@@ -1083,7 +843,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
+    setDraft(key, environmentId, [...readDraftAttachments(key), ...accepted]);
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
@@ -1092,7 +852,7 @@ async function importPickedAttachments(
  * Imports files shared from another app (iOS Share Extension or Android Share Intent) into a
  * composer draft, enforcing per-message count and server file-size caps.
  */
-export const addSharedAttachmentFiles = trackImport("paste", importSharedAttachments);
+export const addSharedAttachmentFiles = trackImport(importSharedAttachments);
 
 async function importSharedAttachments(
   input: {
@@ -1100,8 +860,7 @@ async function importSharedAttachments(
     readonly environmentId: EnvironmentId;
     readonly fileURLs: ReadonlyArray<string>;
   },
-  readTarget: () => ImportTarget<typeof input> | null,
-  addition: AttachmentAddition,
+  isCurrent: () => boolean,
 ): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
@@ -1125,14 +884,13 @@ async function importSharedAttachments(
       pickerOptions(remaining, fileLimit),
     );
   } catch {
-    if (!readTarget()) return { addedCount: 0, warnings: [] };
+    if (!isCurrent()) return { addedCount: 0, warnings: [] };
     return {
       addedCount: 0,
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
   }
-  const target = readTarget();
-  if (target === null) {
+  if (!isCurrent()) {
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
@@ -1166,11 +924,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(
-      target.key,
-      target.environmentId,
-      insertInAddedOrder(readDraftAttachments(target.key), accepted, addition),
-    );
+    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
   }
   return { addedCount: accepted.length, warnings };
 }

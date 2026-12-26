@@ -101,6 +101,8 @@ export async function place(
   const { projects, placed, marks } = shared;
   const stamp = projectsStamp(projects);
   const open = items
+    // What the user's own agent made is not in New, so it needs no place.
+    .filter(({ byAgent }) => byAgent === undefined)
     .filter(({ id }) => !placed.get(id)?.project && marks.get(id)?.status !== "done")
     .map((item) => ({ item, report: reportOf(item) }))
     .map((entry) => ({ ...entry, stamp: hash([stamp, entry.report]) }))

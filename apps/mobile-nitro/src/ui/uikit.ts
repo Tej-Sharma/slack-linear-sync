@@ -13,10 +13,9 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
-/** See T3UIKit.bottomBarLine. */
-export function bottomBarLine(): number | undefined {
+export function androidBottomChromeLine(): number {
   native ??= new T3UIKit();
-  return native.bottomBarLine();
+  return native.androidBottomChromeLine();
 }
 
 export function isListScrolling(): boolean {
@@ -357,19 +356,8 @@ export function shareUrl(url: string): void {
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
-  return shareBase64File(Base64.encode(bytes), fileName);
-}
-
-/** {@link shareFile} for bytes that already arrive as base64, such as a page's data URL. */
-export function shareBase64File(base64: string, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
-  return native.shareFile(base64, fileName);
-}
-
-/** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */
-export function previewCacheFile(path: string, name: string): void {
-  native ??= new T3UIKit();
-  native.previewCacheFiles([path], [name], 0);
+  return native.shareFile(Base64.encode(bytes), fileName);
 }
 
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;

@@ -15,7 +15,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookSignature,
-} from "@t3tools/contracts/scheduledTask";
+} from "@t3tools/contracts";
 import { msg, part, plural, select } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -109,10 +109,8 @@ export function scheduleFromDraft(
         coalesceWindowSeconds > 3600)
     )
       return null;
-    const sendFilters =
-      sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
-    const parsedFilters = sendFilters ? parseWebhookFilterDrafts(draft.filters) : null;
-    if (parsedFilters !== null && !("filters" in parsedFilters)) return null;
+    const parsedFilters = parseWebhookFilterDrafts(draft.filters);
+    if (!("filters" in parsedFilters)) return null;
     // No secret is sent, so the server keeps the stored one.
     return {
       type: "webhook",
@@ -135,7 +133,9 @@ export function scheduleFromDraft(
           }
         : {}),
       // Only edited filters are sent; the server keeps the stored ones otherwise.
-      ...(parsedFilters !== null ? { filters: parsedFilters.filters } : {}),
+      ...(sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
+        ? { filters: parsedFilters.filters }
+        : {}),
     };
   }
   if (draft.mode === "once") {

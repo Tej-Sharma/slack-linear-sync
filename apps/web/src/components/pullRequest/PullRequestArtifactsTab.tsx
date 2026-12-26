@@ -1,6 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PullRequestArtifactsInput, PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type {
+  EnvironmentId,
+  PullRequestArtifactsInput,
+  PullRequestRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import { T, useGT } from "gt-react";
 import {

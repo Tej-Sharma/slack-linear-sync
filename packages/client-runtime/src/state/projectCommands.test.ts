@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectWriteFileInput } from "@t3tools/contracts/project";
-import type { ReviewDiffPreviewInput } from "@t3tools/contracts/review";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  EnvironmentId,
+  type ProjectWriteFileInput,
+  type ReviewDiffPreviewInput,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,8 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   AVAILABLE_CONNECTION_STATE,

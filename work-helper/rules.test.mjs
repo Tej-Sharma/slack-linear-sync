@@ -243,3 +243,54 @@ test("reads Slack links, Slack text and references", () => {
     ["ABC-1", "https://github.com/a/b/pull/7"],
   );
 });
+
+test("knows a ticket the user's own agent made from one the user made", () => {
+  const madeMs = ago(300);
+  const time = (seconds) => new Date(madeMs + seconds * 1_000).toISOString();
+  const made = (identifier, sourceActors, extra = {}) =>
+    ticket(identifier, {
+      creator: { id: "L1", name: "Sam" },
+      createdAt: time(0),
+      startedAt: null,
+      integrationSourceType: null,
+      history: {
+        nodes: sourceActors.map((sourceActor) => ({ createdAt: time(0), sourceActor })),
+      },
+      ...extra,
+    });
+  const tool = { type: "oauthClient", name: "MCP" };
+  const rule = { type: "workflow", name: "Linear" };
+  const started = { startedAt: time(0), state: { type: "started" } };
+  const late = { createdAt: time(600), sourceActor: tool };
+  const { items } = build({
+    linear: linear(
+      made("ABC-1", [tool], started),
+      made("ABC-2", [tool]),
+      made("ABC-3", [{ type: "apiKey", name: "API key" }]),
+      made("ABC-4", [], started),
+      // Stopped and put back: it waits again.
+      made("ABC-5", [], { startedAt: time(0) }),
+      made("ABC-6", [rule], { ...started, integrationSourceType: "slack" }),
+      made("ABC-7", [null], started),
+      made("ABC-8", [], { startedAt: time(60), state: { type: "started" } }),
+      made("ABC-9", [], { history: { nodes: [late] } }),
+      made("ABC-10", [tool], { ...started, creator: { id: "L2", name: "Kim" } }),
+      made("ABC-11", [{ type: "oauthClient", name: "Other app" }]),
+      ticket("ABC-12"),
+    ),
+  });
+  assert.deepEqual(Object.fromEntries(items.map(({ refs, byAgent }) => [refs[0], byAgent])), {
+    "ABC-1": "working",
+    "ABC-2": "later",
+    "ABC-3": "later",
+    "ABC-4": "working",
+    "ABC-5": "later",
+    "ABC-6": undefined,
+    "ABC-7": undefined,
+    "ABC-8": undefined,
+    "ABC-9": undefined,
+    "ABC-10": undefined,
+    "ABC-11": undefined,
+    "ABC-12": undefined,
+  });
+});

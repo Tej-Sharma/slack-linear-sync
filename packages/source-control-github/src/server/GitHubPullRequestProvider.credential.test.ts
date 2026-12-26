@@ -3,8 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
@@ -92,7 +91,6 @@ it.effect("keeps branch deletion on the credential that passed source repository
                   autoMergeAllowed: true,
                   viewerPermission: "READ",
                   pullRequest: {
-                    headRefOid: "abc123",
                     viewerCanUpdate: false,
                     viewerDidAuthor: false,
                     headRepository: { viewerPermission: "WRITE" },

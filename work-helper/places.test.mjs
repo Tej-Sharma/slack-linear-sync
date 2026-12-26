@@ -107,3 +107,15 @@ test("leaves out what the user is done with, and keeps the projects past an olde
   NodeAssert.deepEqual(readShared({ items: [], marks: [] }, [CHECKOUT]).projects, [CHECKOUT]);
   NodeAssert.deepEqual(readShared(null, []).projects, []);
 });
+
+test("does not look for a place for tickets the user's own agent made", async () => {
+  const calls = [];
+  const own = items.map((one) => ({ ...one, byAgent: "later" }));
+  const { proposals } = await place(
+    own,
+    readShared({ projects: [CHECKOUT] }, []),
+    NO_PLACES,
+    agent(calls),
+  );
+  NodeAssert.deepEqual([calls, proposals], [[], []]);
+});

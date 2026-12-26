@@ -27,7 +27,7 @@ A custom window can read your chats and run commands, so only use it if you trus
   - Linear: with a key of your own.
   - GitHub: with the `gh` command you are already signed in to.
 - **The window** is T3 Code's own, with the list in the sidebar. It reads that file through T3 Code's own connection, so your other computers show the same list.
-- **New** is where everything lands first, the most urgent on top. The agent suggests a place for each thing: a project you have, a small task, or a new project. You decide with one click.
+- **New** is where everything lands first, the most urgent on top. The agent suggests a place for each thing: a project you have, a small task, or a new project. You decide with one click. A Linear ticket your own agent made for its work is not new: it shows on the task of its chat, and one it made for later waits in the Backlog. Tickets you make by hand or through Slack always land in New.
 - **Projects** have a page: the main chat, the goals and their agents, what came in from Slack, Linear and GitHub, and what is decided. The window writes the same page as a note next to the list, and the main chat is told where it is, so it knows what the other agents do.
 - **Small tasks** are one chat each. Projects and tasks can be snoozed, or done, from the list.
 - **An agent**, your own Claude Code or Codex, gives each thing a priority, suggests where it belongs, and leaves out Slack messages that ask for nothing, if you say yes in the setup.

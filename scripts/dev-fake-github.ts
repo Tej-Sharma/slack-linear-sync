@@ -7,8 +7,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Argument from "effect/cli/Argument";
-import * as Command from "effect/cli/Command";
+import { Argument, Command } from "effect/cli";
 
 import { DIFF_FILES, pullRequestDetail, sourceFile } from "./metrics/core/fixture.ts";
 import { serveFakeGitHub } from "./metrics/core/forge.ts";

@@ -4,7 +4,6 @@ import {
   resolvePreviewMiniPlayerFrame,
   type PreviewMiniPlayerFrame,
   type PreviewMiniPlayerObstacles,
-  type PreviewMiniPlayerSourceSize,
 } from "../preview/previewMiniPlayerLayout";
 import type { PreviewMiniPlayerPosition, PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
 
@@ -12,7 +11,7 @@ export interface ChatCanvasPreview {
   readonly key: string;
   readonly width: number | null;
   readonly position: PreviewMiniPlayerPosition | null;
-  readonly source: PreviewMiniPlayerSourceSize;
+  readonly source: PreviewMiniPlayerSize;
 }
 
 const GAP = 12;

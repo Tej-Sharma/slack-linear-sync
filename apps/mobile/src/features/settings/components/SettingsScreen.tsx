@@ -19,15 +19,7 @@ export { SettingsScreenContent };
 export function SettingsScreen(
   props: Pick<
     AppBarProps,
-    | "title"
-    | "subtitle"
-    | "actions"
-    | "refresh"
-    | "trailing"
-    | "search"
-    | "menus"
-    | "guardBack"
-    | "confirm"
+    "title" | "actions" | "refresh" | "trailing" | "search" | "menus" | "guardBack"
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
@@ -48,22 +40,18 @@ export function SettingsScreen(
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
       <AppBar
         title={props.title}
-        subtitle={props.subtitle}
         actions={props.actions}
         refresh={props.refresh}
         search={props.search}
         trailing={props.trailing}
         menus={props.menus}
-        confirm={props.confirm}
         onBack={workspaceRoot ? undefined : back}
         guardBack={props.guardBack}
         hideBottomBorder
       />
       <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
         <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent avoidsKeyboard={Boolean(props.search)}>
-            {props.children}
-          </SettingsScreenContent>
+          <SettingsScreenContent>{props.children}</SettingsScreenContent>
         </ScreenScrollViewSurface>
       </ScreenScrollViewBottomInset>
     </View>

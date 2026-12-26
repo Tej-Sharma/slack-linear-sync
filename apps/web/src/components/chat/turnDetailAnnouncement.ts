@@ -1,6 +1,4 @@
-import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
+import type { RunId, ScreenReaderAnnouncements } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { workEntryFileAction } from "@t3tools/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@t3tools/shared/toolActivity";
@@ -38,11 +36,17 @@ export const NO_TURN_DETAIL: TurnDetail = { activity: null, messages: [], tailId
 const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
+const announcementGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** `text` cut to `maxLength` code points, or null when it fits. */
+/** Up to `maxLength` code points of `text` without splitting a grapheme, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
-  const kept = graphemePrefixByCodePoints(text, maxLength);
-  return kept.length < text.length ? kept : null;
+  if (text.length <= maxLength) return null;
+  let length = 0;
+  for (const { segment, index } of announcementGraphemes.segment(text)) {
+    length += [...segment].length;
+    if (length > maxLength) return text.slice(0, index);
+  }
+  return null;
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search

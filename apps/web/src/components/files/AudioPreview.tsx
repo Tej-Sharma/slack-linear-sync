@@ -81,10 +81,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
         onLoadedMetadata={() => {
           if (revision !== null && loadedSource === null) setLoadedSource({ src, revision });
         }}
-        onPlay={(event) => {
-          pauseOtherAudio(event.currentTarget);
-          setPlaying(true);
-        }}
+        onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
         onError={() => {
@@ -97,20 +94,11 @@ function StandardAudioPreview(props: AudioPreviewProps) {
   );
 }
 
-let playingAudio: HTMLAudioElement | null = null;
-
-// A module variable, not a document listener: a popped-out thread plays in its own document.
-function pauseOtherAudio(audio: HTMLAudioElement) {
-  if (playingAudio !== audio) playingAudio?.pause();
-  playingAudio = audio;
-}
-
 // Removing an audio element pauses it but leaves its download open.
 // React can reattach the ref in the same commit, so check once the commit has finished.
 function cancelDetachedAudio(audio: HTMLAudioElement) {
   queueMicrotask(() => {
     if (audio.isConnected) return;
-    if (playingAudio === audio) playingAudio = null;
     audio.removeAttribute("src");
     audio.load();
   });
@@ -124,11 +112,10 @@ function AudioChip(props: AudioPreviewProps) {
   const gt = useGT();
   const audio = useRef<HTMLAudioElement | null>(null);
   const onUnmount = useContext(AudioPreviewUnmountContext);
-  const [playingSrc, setPlayingSrc] = useState<string | null>(null);
-  const playing = playingSrc !== null;
-  const src = playingSrc ?? props.src;
-  const [readySrc, setReadySrc] = useState<string | null>(null);
-  const ready = readySrc === src;
+  const [loadedSource, setLoadedSource] = useState<string | null>(null);
+  const src = loadedSource ?? props.src;
+  const [playing, setPlaying] = useState(false);
+  const [ready, setReady] = useState(false);
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
@@ -151,13 +138,10 @@ function AudioChip(props: AudioPreviewProps) {
     const element = audio.current;
     if (!element) return;
     if (!element.paused) element.pause();
-    else {
-      if (src) setPlayingSrc(src);
+    else
       void element.play().catch((error: unknown) => {
-        if (element.paused) setPlayingSrc(null);
         if (!(error instanceof DOMException && error.name === "AbortError")) props.onError?.();
       });
-    }
   };
   const player =
     props.src && !props.failed ? (
@@ -168,28 +152,27 @@ function AudioChip(props: AudioPreviewProps) {
         src={src}
         aria-label={props.name}
         onLoadedMetadata={(event) => {
-          setReadySrc(src);
+          setLoadedSource(src);
+          setReady(true);
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
         }}
-        onLoadedData={() => setReadySrc(src)}
-        onCanPlay={() => setReadySrc(src)}
+        onLoadedData={() => setReady(true)}
+        onCanPlay={() => setReady(true)}
         onDurationChange={(event) => {
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
         }}
         onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
-        onPlay={(event) => {
-          pauseOtherAudio(event.currentTarget);
-          setPlayingSrc(src);
-        }}
-        onPause={() => setPlayingSrc(null)}
-        onEnded={() => setPlayingSrc(null)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
         onError={() => {
           if (src === props.src) props.onError?.();
           else {
-            setPlayingSrc(null);
-            setReadySrc(null);
+            setPlaying(false);
+            setReady(false);
+            setLoadedSource(null);
           }
         }}
       />
@@ -211,7 +194,7 @@ function AudioChip(props: AudioPreviewProps) {
             ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
             : remove
               ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
-              : "w-full min-w-48 max-w-72",
+              : "w-full min-w-48 max-w-72 text-info-foreground",
         )}
       >
         {player}
@@ -262,17 +245,6 @@ function AudioChip(props: AudioPreviewProps) {
             value={position}
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
-            onKeyDown={(event) => {
-              const player = audio.current;
-              if (!player || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-                return;
-              const delta = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
-              if (!delta) return;
-              event.preventDefault();
-              // Step from the shown position: a finished recording shows its start.
-              player.currentTime = Math.max(0, Math.min(total, position + delta));
-              setElapsed(player.currentTime);
-            }}
             onChange={(event) => {
               if (!audio.current) return;
               audio.current.currentTime = event.target.valueAsNumber;
@@ -347,7 +319,6 @@ function AudioChip(props: AudioPreviewProps) {
         {open ? (
           <button
             type="button"
-            dir="ltr"
             className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
             onClick={open}
             aria-label={

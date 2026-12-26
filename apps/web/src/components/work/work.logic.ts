@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed, isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -55,6 +55,8 @@ export const IncomingItem = Schema.Struct({
   refs: Schema.Array(Schema.String),
   /** Both are missing from a helper that is older than this window. */
   priority: Schema.optionalKey(Schema.NullOr(Priority)),
+  /** A ticket the user's own agent made: for what it works on now, or for later. */
+  byAgent: Schema.optionalKey(Schema.Literals(["working", "later"])),
   /** The project it seems to belong to, or null when it fits none. */
   fits: Schema.optionalKey(
     Schema.Struct({ project: Schema.NullOr(Schema.String), because: Schema.String }),
@@ -615,8 +617,11 @@ function placeIncoming(
       if (isAnsweredAnew || mark.until === null || Date.parse(mark.until) <= nowMs) return "new";
       return "held";
     case "open":
-    case undefined:
       return "new";
+    case undefined:
+      // Work under way is not new. It only shows on the task of its chat.
+      if (item.byAgent === "working") return null;
+      return item.byAgent === "later" ? "backlog" : "new";
   }
 }
 

@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ANTIGRAVITY_DEFAULT_MODEL, ProviderInstanceId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -162,16 +161,13 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           return config;
         }),
         getEvents: () => Stream.fromQueue(events),
-        setConfigOption: (id, value, writeOptions) =>
+        setModel: (model) =>
+          Effect.sync(() => {
+            state.selectedModels.push(model);
+            currentModel = model;
+          }),
+        setConfigOption: (id, value) =>
           Effect.gen(function* () {
-            const current = id === "model" ? currentModel : thinkingLevel;
-            if (value === current && writeOptions?.resendCurrentValue !== true) {
-              return { configOptions: [] };
-            }
-            if (id === "model" && typeof value === "string") {
-              state.selectedModels.push(value);
-              currentModel = value;
-            }
             if (id === "thinking_level" && typeof value === "string") {
               state.thinkingUpdates.push(value);
               if (options.rejectThinkingUpdate) {

@@ -1,6 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -428,6 +428,23 @@ describe("what comes in", () => {
       new: ["new asked"],
       running: ["working ABC-1 fix the menu"],
     });
+  });
+
+  it("keeps a ticket the user's own agent made out of New", () => {
+    const working = ticket("ABC-1", { byAgent: "working" });
+    const later = ticket("ABC-2", { byAgent: "later" });
+    const alone = place([working, later]);
+    expect(alone.new).toEqual([]);
+    expect(alone.backlog.map((task) => task.title)).toEqual(["Ticket ABC-2"]);
+    expect(Object.values(alone).flat()).toHaveLength(1);
+
+    const fix = chat("fix", { pullRequests: pulls({ title: "ABC-1: Fix it" }) });
+    const [task] = Object.values(place([working], [], [fix])).flat();
+    expect(task).toMatchObject({ kind: "thread", incoming: [{ item: { id: working.id } }] });
+
+    // The user took it out of the Backlog, or put the other one away and it is back.
+    const taken = [mark(later.id), mark(working.id, { status: "held", until: at(12) })];
+    expect(place([working, later], taken).new).toHaveLength(2);
   });
 
   it("becomes the chat it was started as, and ends with it", () => {
