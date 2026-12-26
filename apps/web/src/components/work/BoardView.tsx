@@ -21,7 +21,10 @@ import { STAGE_LABEL } from "./workCopy";
 export function BoardView({ list }: { readonly list: WorkList }) {
   const stages = bigTasksByStage(list);
   return (
-    <div className="flex flex-col gap-3 p-4 md:h-full md:flex-row md:overflow-x-auto">
+    <div
+      className="flex flex-col gap-3 p-4 md:h-full md:flex-row md:overflow-x-auto"
+      data-swipe-columns=""
+    >
       {STAGES.map((stage) => (
         <Column key={stage} stage={stage} tasks={stages[stage]} />
       ))}

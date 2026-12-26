@@ -67,13 +67,14 @@ function lockSwipeAxis(
   if (Math.abs(sumX) <= Math.abs(sumY) || isVerticalScroll(Math.abs(sumX), Math.abs(sumY))) {
     return { kind: "ignored" };
   }
-  // Preview contents can scroll in another document or on the server, outside this DOM.
+  // Preview contents can scroll in another document or on the server, outside this DOM. A board
+  // is swiped for its columns, also when all of them fit.
   if (
     path.some(
       (node) =>
         node instanceof Element &&
         node.matches(
-          '[role="dialog"], [role="alertdialog"], [data-preview-panel-mode], [data-preview-viewport], [data-server-browser-surface]',
+          '[role="dialog"], [role="alertdialog"], [data-preview-panel-mode], [data-preview-viewport], [data-server-browser-surface], [data-swipe-columns]',
         ),
     )
   ) {

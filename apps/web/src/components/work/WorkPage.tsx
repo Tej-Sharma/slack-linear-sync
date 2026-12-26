@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { Navigate, useNavigate, useSearch } from "@tanstack/react-router";
+import { Navigate, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronRightIcon, CircleDotIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -138,6 +138,7 @@ function ThreadTaskView(props: {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
+  const router = useRouter();
   const actions = useWorkActions();
   const machineName = useMachineName();
   const note = useTaskNote(task);
@@ -156,10 +157,13 @@ function ThreadTaskView(props: {
   const act = async (action: (task: ThreadTask) => Promise<boolean>, leave: boolean) => {
     // Read before the action, which takes this task out of the list.
     const next = searchAfterTask(list, task.key);
+    const startedOn = router.state.location.href;
     setBusy(true);
     const worked = await action(task);
     setBusy(false);
-    if (worked && leave) await navigate({ to: "/work", search: next });
+    // Another computer answers late; a user who has gone elsewhere since is not moved again.
+    const stayed = router.state.location.href === startedOn;
+    if (worked && leave && stayed) await navigate({ to: "/work", search: next });
   };
 
   return (

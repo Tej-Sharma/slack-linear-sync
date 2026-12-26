@@ -1,15 +1,20 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
+import { HistorySwipeNavigation } from "~/components/HistorySwipeNavigation";
+import { useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -177,4 +182,83 @@ it("opens T3's own chat view when a task in the list is clicked", async () => {
   await router.navigate({ to: "/work", search: { backlog: true } });
   await userEvent.click(page.getByRole("button", { name: "Details", exact: true }));
   await expect.element(page.getByRole("button", { name: "Delete" })).toBeVisible();
+});
+
+/** The task list next to `path`, as on a Mac. */
+async function openTasks(path: string) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  localStorage.setItem("t3code:work-mode:v1", JSON.stringify("tasks"));
+  await page.viewport(1400, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  const app = await render(
+    <>
+      <AppRoot router={router} />
+      <HistorySwipeNavigation />
+    </>,
+    // AppRoot brings its own router.
+    { router: false },
+  );
+  const openBoard = async () => {
+    await userEvent.click(page.getByRole("button", { name: "Board" }));
+    const column = page.getByRole("heading", { name: /^Backlog/ });
+    await expect.element(column).toBeInTheDocument();
+    return column.element();
+  };
+  return {
+    router,
+    openBoard,
+    [Symbol.asyncDispose]: async () => {
+      await app[Symbol.asyncDispose]();
+      localStorage.setItem("t3code:work-mode:v1", JSON.stringify("sessions"));
+    },
+  };
+}
+
+it("does not go back to the last chat when the board is swiped", async () => {
+  using _environment = installFakeEnvironment([threadWithHistory("swiped", 1)]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using _canGoBack = vi.spyOn(window.navigation, "canGoBack", "get").mockReturnValue(true);
+  using back = vi.spyOn(window.history, "back").mockReturnValue();
+  await using app = await openTasks(`/${ENVIRONMENT_ID}/swiped`);
+  const swipe = (target: Element) => {
+    for (const deltaX of [-80, -80, 0]) {
+      target.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, composed: true }));
+    }
+  };
+
+  swipe(await app.openBoard());
+  expect(back).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["opens the next task when a task is done", false],
+  ["stays on the board when the answer to Done comes late", true],
+] as const)("%s", async (_name, toBoard) => {
+  const ids = [`done-${toBoard}`, `next-${toBoard}`];
+  using _environment = installFakeEnvironment(ids.map((id) => threadWithHistory(id, 1)));
+  const answers: Array<() => void> = [];
+  using _slow = answerRpc(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () =>
+    Effect.promise(() => new Promise((resolve) => answers.push(() => resolve({ sequence: 1 })))),
+  );
+  useThreadUndoNotice.setState({ notice: null });
+  const taskUrl = (id: string | undefined) =>
+    `/work?task=${encodeURIComponent(`${ENVIRONMENT_ID}:${id}`)}`;
+  await using app = await openTasks(taskUrl(ids[0]));
+
+  await userEvent.click(page.getByRole("button", { name: "Done", exact: true }));
+  await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+  const column = toBoard ? await app.openBoard() : null;
+  await vi.waitFor(() => {
+    for (const answer of answers) answer();
+    expect(useThreadUndoNotice.getState().notice).not.toBeNull();
+  });
+  // Takes as long as a user does, so a page change after the answer is over by then.
+  if (column !== null) await userEvent.hover(column);
+  await vi.waitFor(() =>
+    expect(app.router.history.location.href).toBe(toBoard ? "/work?board=true" : taskUrl(ids[1])),
+  );
 });
