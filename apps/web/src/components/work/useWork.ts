@@ -5,7 +5,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";

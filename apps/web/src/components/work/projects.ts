@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
 import {
