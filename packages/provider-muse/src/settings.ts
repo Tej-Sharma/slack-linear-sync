@@ -1,6 +1,9 @@
 // Shared with the client settings form; keep schema code browser-safe.
-import { CustomModelSetting } from "@t3tools/contracts/model";
-import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import {
+  CustomModelSetting,
+  makeBinaryPathSetting,
+  makeProviderSettingsSchema,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -12,8 +15,9 @@ export const MuseSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("muse").pipe(
       Schema.annotateKey({
-        title: "Command",
-        description: "Program to run, as a name or a full path.",
+        title: "Binary path",
+        description:
+          "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
         providerSettingsForm: { placeholder: "muse", clearWhenEmpty: "omit" },
       }),
     ),

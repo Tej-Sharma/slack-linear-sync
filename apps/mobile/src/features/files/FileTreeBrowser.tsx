@@ -1,11 +1,11 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import { LegendList } from "@legendapp/list/react-native";
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import type { ProjectEntry } from "@t3tools/contracts";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
@@ -33,52 +33,42 @@ function cachedFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArray<Fil
   return tree;
 }
 
-interface FileTreeRowHandlers {
-  readonly onPressDirectory: (path: string, expand: boolean) => void;
-  readonly onPreviewFile: (path: string) => void;
-  readonly onPressFile: (path: string) => void;
-}
-
-// Memoized on plain fields: the list renders every visible row again on each selection, and the
-// tree's nodes are rebuilt with it.
-const FileTreeRow = memo(function FileTreeRow(props: {
-  readonly path: string;
-  readonly name: string;
-  readonly kind: FileTreeNode["kind"];
-  readonly ignored: boolean;
-  readonly depth: number;
+const FileTreeRow = function FileTreeRow(props: {
+  readonly item: VisibleFileTreeNode;
   readonly selected: boolean;
   readonly expanded: boolean;
   readonly loading: boolean;
-  readonly handlers: FileTreeRowHandlers;
+  readonly onPressDirectory: (path: string, expand: boolean) => void;
+  readonly onPreviewFile?: (path: string) => void;
+  readonly onPressFile: (path: string) => void;
 }) {
-  const { path, name, kind, handlers } = props;
+  const { node, depth } = props.item;
   const gt = useGT();
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={path}
+      accessibilityLabel={node.path}
       accessibilityState={{ selected: props.selected }}
       onPressIn={() => {
-        if (kind === "file") {
-          handlers.onPreviewFile(path);
+        if (node.kind === "file") {
+          props.onPreviewFile?.(node.path);
         }
       }}
       onPress={() => {
-        if (kind === "directory") {
-          handlers.onPressDirectory(path, !props.expanded);
+        if (node.kind === "directory") {
+          props.onPressDirectory(node.path, !props.expanded);
           return;
         }
-        handlers.onPressFile(path);
+        props.onPressFile(node.path);
       }}
       className={cn(
         "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
         props.selected && "bg-thread-selected",
       )}
-      style={{ paddingLeft: 8 + props.depth * 18 }}
+      style={{ paddingLeft: 8 + depth * 18 }}
     >
-      {kind === "directory" ? (
+      {node.kind === "directory" ? (
         <SymbolView
           name={props.expanded ? "chevron.down" : "chevron.right"}
           size={12}
@@ -88,26 +78,29 @@ const FileTreeRow = memo(function FileTreeRow(props: {
       ) : (
         <View className="w-3" />
       )}
-      <PierreEntryIcon path={path} kind={kind} size={17} />
+      <PierreEntryIcon path={node.path} kind={node.kind} size={17} />
       <Text
         className={cn(
           "min-w-0 flex-1 text-sm leading-normal",
           props.selected
             ? "font-t3-bold text-thread-selected-foreground"
-            : props.ignored
+            : node.ignored
               ? "font-t3-medium text-foreground-tertiary"
               : "font-t3-medium text-foreground-secondary",
         )}
         numberOfLines={1}
       >
-        {name}
+        {node.name}
       </Text>
-      {kind === "directory" && props.expanded && props.loading ? (
-        <AppActivityIndicator size="small" accessibilityLabel={gt`Loading ${{ name }}`} />
+      {node.kind === "directory" && props.expanded && props.loading ? (
+        <AppActivityIndicator
+          size="small"
+          accessibilityLabel={gt`Loading ${{ name: node.name }}`}
+        />
       ) : null}
     </Pressable>
   );
-});
+};
 
 export function FileTreeBrowser(props: {
   readonly revealSelection: (path: string | null) => void;
@@ -190,7 +183,7 @@ export function FileTreeBrowser(props: {
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);
-      if (!expand) {
+      if (next.has(path)) {
         next.delete(path);
       } else {
         next.add(path);
@@ -212,36 +205,15 @@ export function FileTreeBrowser(props: {
     }, OPTIMISTIC_SELECTION_TIMEOUT_MS);
     onSelectFile(path);
   };
-  const handlers: FileTreeRowHandlers = {
-    onPressDirectory: toggleDirectory,
-    onPreviewFile: (path) => onPreviewFile?.(path),
-    onPressFile: handleSelectFile,
-  };
-  const handlersRef = useRef(handlers);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed handlers to a ref that the rows' stable handlers call
-  useLayoutEffect(() => {
-    handlersRef.current = handlers;
-  });
-  const [rowHandlers] = useState<FileTreeRowHandlers>(() => ({
-    onPressDirectory: (path, expand) => handlersRef.current.onPressDirectory(path, expand),
-    onPreviewFile: (path) => handlersRef.current.onPreviewFile(path),
-    onPressFile: (path) => handlersRef.current.onPressFile(path),
-  }));
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
     <FileTreeRow
-      path={item.node.path}
-      name={item.node.name}
-      kind={item.node.kind}
-      ignored={item.node.ignored === true}
-      depth={item.depth}
+      item={item}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
-      expanded={
-        props.searchResultPaths !== null
-          ? item.node.kind === "directory"
-          : expandedPaths.has(item.node.path)
-      }
+      expanded={expandedPaths.has(item.node.path)}
       loading={loadingDirectories.has(item.node.path)}
-      handlers={rowHandlers}
+      onPressDirectory={toggleDirectory}
+      onPreviewFile={onPreviewFile}
+      onPressFile={handleSelectFile}
     />
   );
 

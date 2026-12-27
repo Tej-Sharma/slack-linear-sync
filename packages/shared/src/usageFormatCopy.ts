@@ -1,20 +1,12 @@
-import type { UsageSource } from "@t3tools/contracts/usage";
+import type { UsageSource } from "@t3tools/contracts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
   formatRelativeHourShort as formatRelativeHourShortWith,
-  formatUsd,
   usageSourceMessages as usageSourceMessagesWith,
 } from "./usageFormat.ts";
-import type { CostQuality, UsageContractMismatch } from "./usageMerge.ts";
-
-/** @public */
-export function formatCacheSavings(quality: CostQuality, resolve: M, locale: string): string {
-  if (quality.cacheSavingsStatus === "unavailable") return resolve(msg("Unavailable"));
-  const amount = formatUsd(quality.cacheSavingsUsd, locale);
-  return quality.cacheSavingsStatus === "partial" ? resolve(msg`${{ amount }} (partial)`) : amount;
-}
+import type { UsageContractMismatch } from "./usageMerge.ts";
 
 /** @public */
 export function usageSourceMessages(

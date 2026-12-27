@@ -3,8 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe } from "vite-plus/test";
 
 import * as OpenCode2Client from "@t3tools/provider-opencode/server/v2/OpenCode2Client";
@@ -67,13 +66,12 @@ describe("OpenCode2Client events", () => {
           ),
         );
         const received = yield* (yield* events).pipe(Stream.runCollect);
-        assert.deepStrictEqual<unknown>(received, [
+        assert.deepStrictEqual(received, [
           { type: "unreadable.execution.started", sessionID: "ses_x" },
           {
             type: "unreadable.execution.ended",
             executionType: "session.execution.interrupted",
             sessionID: "ses_x",
-            eventID: "evt_2",
           },
         ]);
       }),

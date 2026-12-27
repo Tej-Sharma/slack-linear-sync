@@ -475,9 +475,7 @@ function ProjectRow(props: {
           isActive={props.selected}
           onClick={() => go(() => actions.openProject(id))}
         >
-          <span className="grid size-5 shrink-0 place-items-center">
-            <ProjectMark />
-          </span>
+          <ProjectStatusMark status={view.status} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span
               className={cn("truncate", view.status !== "done" && "text-sidebar-foreground")}
@@ -487,9 +485,7 @@ function ProjectRow(props: {
             </span>
             <span className="truncate text-xs font-normal tabular-nums">{line}</span>
           </span>
-          <RowEnd buttons={3}>
-            <ProjectStatusMark status={view.status} />
-          </RowEnd>
+          <RowEnd buttons={3} />
         </SidebarMenuButton>
       </TaskDrop>
       <RowButtons>

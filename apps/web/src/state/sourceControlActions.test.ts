@@ -1,11 +1,12 @@
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+  EnvironmentId,
+  ThreadId,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({

@@ -1,18 +1,20 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  HostDiskSnapshot,
+  HostPressure,
+  HostPressureAgent,
+  HostPressureLevel,
+  HostPressureSevereSince,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts";
 import {
-  type HostDiskSnapshot,
-  type HostPressure,
-  type HostPressureAgent,
-  type HostPressureLevel,
-  type HostPressureSevereSince,
-  type HostResourcesSnapshot,
   CALM_HOST_PRESSURE,
   HOST_PRESSURE_KINDS,
   hostPressureRanking,
-} from "@t3tools/contracts/resourceTelemetry";
+  ThreadId,
+} from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -30,8 +32,7 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
 import { macAgentUsage } from "./Model.ts";
@@ -98,7 +99,7 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
 
 // os.cpus() compacts online CPUs, so its indices are not CPU ids; /proc/stat lines are keyed.
 function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
-  const cpu = { idle: 0, total: 0, count: 0, ids: "" };
+  const cpu = { idle: 0, total: 0, count: 0 };
   for (const [, id, fields] of stat.matchAll(/^cpu(\d+) (.+)$/gm)) {
     if (!allowed.has(Number(id))) continue;
     const counters = (fields ?? "").trim().split(/\s+/).map(Number);
@@ -108,7 +109,6 @@ function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
     cpu.idle += idle;
     cpu.total += idle + at(0) + at(1) + at(2) + at(5) + at(6) + at(7);
     cpu.count++;
-    cpu.ids += `${id},`;
   }
   return cpu.count > 0 ? cpu : null;
 }
@@ -122,7 +122,7 @@ function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
     }),
     { idle: 0, total: 0 },
   );
-  return { ...cpu, count: cpus.length, ids: "" };
+  return { ...cpu, count: cpus.length };
 }
 
 interface CpuLimit {
@@ -149,7 +149,6 @@ function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): nu
     after === null ||
     after.at - before.at > CPU_SAMPLE_MAX_AGE_MS ||
     before.count !== after.count ||
-    before.ids !== after.ids ||
     after.total <= before.total ||
     after.idle < before.idle
   ) {
@@ -198,7 +197,7 @@ export interface PressureSample {
   readonly memorySome: number | null;
   readonly memoryFull: number | null;
   readonly agentsMemoryFull: number | null;
-  /** Linux available memory share: host MemAvailable/MemTotal, tightened by any server cgroup limit. */
+  /** Linux MemAvailable over MemTotal. */
   readonly memoryAvailableShare: number | null;
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   readonly darwinMemoryLevel: number | null;
@@ -273,8 +272,8 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
- * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
- * only while memory is short. An unreadable kind keeps its level.
+ * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so beside
+ * the slice it counts only while memory is short. An unreadable kind keeps its level.
  */
 export function nextPressureLevels(
   previous: PressureLevels,
@@ -285,9 +284,11 @@ export function nextPressureLevels(
     sample.memoryFull !== null ||
     sample.agentsMemoryFull !== null ||
     sample.darwinMemoryLevel !== null;
-  // No hysteresis: a raised memory level must not hold this gate open.
+  // No hysteresis: the memory level also follows the agents slice, so it cannot hold this gate open.
   const hostMemoryCounts =
-    sample.memoryAvailableShare === null || sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
+    sample.agentsMemoryFull === null ||
+    sample.memoryAvailableShare === null ||
+    sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
   const memory = memoryRead
     ? worst([
         hostMemoryCounts
@@ -378,7 +379,6 @@ export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
   readonly isT3Storage: boolean;
-  readonly isWslDrive?: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -401,6 +401,7 @@ const LINUX_STORAGE_FS_TYPES = new Set([
   "hfsplus",
   "ufs",
   "nilfs2",
+  "drvfs",
 ]);
 
 const LINUX_IGNORED_MOUNT_PREFIXES = [
@@ -471,7 +472,7 @@ export function parseLinuxMounts(
     readonly fsType: string;
     readonly source: string;
     readonly options: ReadonlyArray<string>;
-    readonly isWslDrive: boolean;
+    readonly superOptions: ReadonlyArray<string>;
     readonly key: string;
   }
 
@@ -495,11 +496,7 @@ export function parseLinuxMounts(
       fsType,
       source,
       options,
-      isWslDrive:
-        fsType === "drvfs" ||
-        (fsType === "9p" &&
-          superOptions.includes("aname=drvfs") &&
-          superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option))),
+      superOptions,
       key: linuxMountDedupKey(majorMinor, fsType, source, mount),
     });
   }
@@ -517,7 +514,11 @@ export function parseLinuxMounts(
 
   const kept = new Map<string, RawLinuxMount>();
   for (const entry of visible) {
-    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !entry.isWslDrive) continue;
+    const isWslDrive =
+      entry.fsType === "9p" &&
+      entry.superOptions.includes("aname=drvfs") &&
+      entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
+    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
     const isT3 = t3Keys.has(entry.key);
@@ -537,7 +538,6 @@ export function parseLinuxMounts(
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
     isT3Storage: t3Keys.has(entry.key),
-    ...(entry.isWslDrive ? { isWslDrive: true } : {}),
   }));
 }
 
@@ -670,26 +670,6 @@ function cgroupNumber(text: string, pattern: RegExp): number | null {
   return value === undefined ? null : Number(value);
 }
 
-/** What stopping a cgroup frees: its memory without the cache the kernel reclaims by itself. */
-function cgroupHeldMemory(current: string, stat: string): number {
-  const reclaimable =
-    (cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0) +
-    (cgroupNumber(stat, /^active_file (\d+)$/m) ?? 0) +
-    (cgroupNumber(stat, /^slab_reclaimable (\d+)$/m) ?? 0);
-  // The files are read apart, and cache can shrink by gigabytes in between.
-  return Math.max(
-    cgroupNumber(stat, /^anon (\d+)$/m) ?? 0,
-    (cgroupNumber(current, /^(\d+)$/m) ?? 0) - reclaimable,
-  );
-}
-
-function parseCgroupMemoryLimit(text: string): number {
-  const trimmed = text.trim();
-  if (trimmed === "" || trimmed === "max") return Infinity;
-  const value = Number(trimmed);
-  return Number.isFinite(value) && value >= 0 ? value : Infinity;
-}
-
 /**
  * Where `/proc/self/mountinfo` mounts cgroup v2. systemd's hybrid layout keeps the v1 controllers
  * under `/sys/fs/cgroup` and mounts v2, the only one with per-cgroup PSI, at
@@ -720,7 +700,6 @@ const make = Effect.fn("makeHostResources")(function* () {
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
-  const lastSnapshotCpu = yield* Ref.make<CpuReading | null>(null);
   const lastAgentCpu = yield* Ref.make<{
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
@@ -1031,7 +1010,6 @@ const make = Effect.fn("makeHostResources")(function* () {
         freeBytes: stats.free,
         totalBytes: stats.total,
         ...(entry.isT3Storage ? { isT3Storage: true } : {}),
-        ...(entry.isWslDrive ? { isWslDrive: true } : {}),
       });
     }
     disks.sort((left, right) => {
@@ -1043,37 +1021,23 @@ const make = Effect.fn("makeHostResources")(function* () {
     return { disk, disks };
   });
 
-  // Walk the cgroup and its ancestors so unconstrained systemd services still gate on host
-  // MemAvailable, while memory-capped containers or slices gate on their tightest limit.
-  const cgroupMemoryAvailableShare = Effect.fnUntraced(function* (
-    cgroupPath: string,
-    root: string,
+  // File scans can fill memory.high with reclaimable cache. Only discount mild stalls
+  // when both the host and the agents' working set have room.
+  const agentsHaveMemoryHeadroom = Effect.fn("HostResources.agentsHaveMemoryHeadroom")(function* (
+    path: string,
   ) {
-    let lowestShare: number | null = null;
-    let hasLimit = false;
-    for (
-      let currentPath = cgroupPath;
-      currentPath.length >= root.length;
-      currentPath = currentPath.slice(0, currentPath.lastIndexOf("/"))
-    ) {
-      const limit = Math.min(
-        parseCgroupMemoryLimit(yield* readFile(`${currentPath}/memory.high`)),
-        parseCgroupMemoryLimit(yield* readFile(`${currentPath}/memory.max`)),
-      );
-      if (Number.isFinite(limit)) {
-        hasLimit = true;
-        if (limit === 0) return { hasLimit: true, availableShare: 0 };
-        const current = cgroupNumber(yield* readFile(`${currentPath}/memory.current`), /^(\d+)$/m);
-        if (current === null) return { hasLimit: true, availableShare: null };
-        const inactive =
-          cgroupNumber(yield* readFile(`${currentPath}/memory.stat`), /^inactive_file (\d+)$/m) ??
-          0;
-        const share = Math.max(0, limit - Math.max(0, current - inactive)) / limit;
-        lowestShare = lowestShare === null ? share : Math.min(lowestShare, share);
-      }
-      if (currentPath === root || !currentPath.includes("/")) break;
-    }
-    return { hasLimit, availableShare: lowestShare };
+    const high = yield* readFile(`${path}/memory.high`);
+    const max = yield* readFile(`${path}/memory.max`);
+    const limit = Math.min(
+      high.trim() === "max" ? Infinity : Number(high),
+      max.trim() === "max" ? Infinity : Number(max),
+    );
+    if (!(limit > 0 && Number.isFinite(limit))) return false;
+    const current = cgroupNumber(yield* readFile(`${path}/memory.current`), /^(\d+)$/m);
+    const inactive = cgroupNumber(yield* readFile(`${path}/memory.stat`), /^inactive_file (\d+)$/m);
+    return (
+      current !== null && inactive !== null && (current - inactive) / limit < 1 - SHORT_MEMORY_SHARE
+    );
   });
 
   // Untraced: it runs every few seconds while a client listens.
@@ -1097,23 +1061,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
-    const cgroupMemory =
-      serverCgroupPath !== null
-        ? yield* cgroupMemoryAvailableShare(serverCgroupPath, root)
-        : { hasLimit: false, availableShare: null };
-    const meminfo = linux ? yield* readFile("/proc/meminfo") : "";
+    const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
     const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-    const hostAvailableShare =
-      memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
-        ? null
-        : Number(memoryAvailable) / Number(memoryTotal);
-    const memoryAvailableShare =
-      cgroupMemory.hasLimit && cgroupMemory.availableShare === null
-        ? null
-        : cgroupMemory.availableShare !== null && hostAvailableShare !== null
-          ? Math.min(cgroupMemory.availableShare, hostAvailableShare)
-          : (cgroupMemory.availableShare ?? hostAvailableShare);
     // The running sidecar reads it: under pressure a newly spawned `sysctl` may never start.
     const darwinMemoryLevel =
       platform === "darwin"
@@ -1160,7 +1110,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
       memoryFull: psiAverage(memoryPsi, "full", "avg10"),
       agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
-      memoryAvailableShare,
+      memoryAvailableShare:
+        memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
+          ? null
+          : Number(memoryAvailable) / Number(memoryTotal),
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
@@ -1182,20 +1135,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       disk: disk === null ? counts.disk + 1 : 0,
     }));
     const graded = nextPressureLevels(previous, sample);
-    // Agents also stall on cache reclaim and huge-page compaction with plenty of memory left. Only
-    // room under every limit rules out a shortage: an ancestor's cap can be tighter than the slice's.
-    const stalledWithRoom =
-      graded.memory !== "none" &&
+    const cachePressure =
+      graded.memory === "elevated" &&
       agents !== undefined &&
       sample.agentsMemoryFull !== null &&
       sample.memoryAvailableShare !== null &&
       sample.memoryAvailableShare >= SHORT_MEMORY_SHARE &&
-      ((yield* cgroupMemoryAvailableShare(`${root}${agents.slice}`, root)).availableShare ?? 0) >=
-        SHORT_MEMORY_SHARE;
+      (yield* agentsHaveMemoryHeadroom(`${root}${agents.slice}`));
     // A dead sidecar or a vanished mount must not leave a warning up long after it ended.
     const next = {
       memory:
-        stalledWithRoom || unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
+        cachePressure || unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
       cpu: unread.cpu >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.cpu,
       io: unread.io >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.io,
       disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
@@ -1264,17 +1214,14 @@ const make = Effect.fn("makeHostResources")(function* () {
       agents === undefined || (next.memory === "none" && next.cpu === "none")
         ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            Effect.all([
-              readFile(`${root}${scope.path}/memory.current`),
-              readFile(`${root}${scope.path}/memory.stat`),
-            ]).pipe(
-              Effect.map(([current, stat]): HostPressureAgent => {
+            readFile(`${root}${scope.path}/memory.current`).pipe(
+              Effect.map((text): HostPressureAgent => {
                 const usage = cpuUsage.get(scope.path);
                 const before = previousCpu?.usage.get(scope.path);
                 return {
                   threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
                   agent: scope.agent,
-                  memoryBytes: cgroupHeldMemory(current, stat),
+                  memoryBytes: Number(text.trim()) || 0,
                   cpuCores:
                     elapsedMicros === null ||
                     elapsedMicros <= 0 ||
@@ -1313,15 +1260,9 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const sample = Effect.fn("HostResources.sample")(function* () {
     const cgroup = yield* serverCgroup;
-    const lastCpu = yield* Ref.get(lastSnapshotCpu);
-    let cpu = yield* readServerCpu(cgroup);
-    let previousCpu = lastCpu ?? cpu;
-    // Averaging since the last snapshot counts the bursts a 200 ms look would miss.
-    if (lastCpu?.quota !== cpu.quota || cpuIdleBetween(lastCpu, cpu) === null) {
-      previousCpu = cpu;
-      yield* Effect.sleep("200 millis");
-      cpu = yield* readServerCpu(cgroup);
-    }
+    const previousCpu = yield* readServerCpu(cgroup);
+    yield* Effect.sleep("200 millis");
+    const cpu = yield* readServerCpu(cgroup);
     const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
     const totalDelta = cpu.total - previousCpu.total;
     const idleDelta = cpu.idle - previousCpu.idle;
@@ -1387,7 +1328,6 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }
     const { disk, disks } = yield* sampleDisks;
-    yield* Ref.set(lastSnapshotCpu, cpu);
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,

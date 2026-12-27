@@ -1,4 +1,4 @@
-import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 
 import * as Config from "effect/Config";
@@ -7,7 +7,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Predicate from "effect/Predicate";
 
 import { SshHostDiscoveryError } from "./errors.ts";
 
@@ -114,16 +113,6 @@ interface IncludePath {
   readonly type: FileSystem.File.Type;
 }
 
-// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
-function isMissingOrUnreadable(error: PlatformError.PlatformError): boolean {
-  const { reason } = error;
-  return (
-    reason._tag === "NotFound" ||
-    reason._tag === "PermissionDenied" ||
-    (Predicate.hasProperty(reason.cause, "code") && reason.cause.code === "ELOOP")
-  );
-}
-
 const expandGlob = Effect.fnUntraced(function* (
   pattern: string,
 ): Effect.fn.Return<
@@ -146,15 +135,13 @@ const expandGlob = Effect.fnUntraced(function* (
   const matchedPaths: IncludePath[] = [];
   for (const { path: directory, type } of directories) {
     const kind = yield* resolveEntryType(fs, directory, type).pipe(
-      Effect.catchIf(isMissingOrUnreadable, () => Effect.undefined),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
     );
     if (kind !== "Directory") continue;
-    // Like OpenSSH's glob, a directory we cannot read matches nothing.
+    // Like OpenSSH's glob, a wildcard-matched directory we cannot read matches nothing.
     const entries = directoryIsGlob
       ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
-      : yield* fs
-          .readDirectoryEntries(directory)
-          .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.succeed([])));
+      : yield* fs.readDirectoryEntries(directory);
     for (const { name, type } of entries) {
       if (name.startsWith(".") && !basePattern.startsWith(".")) continue;
       if (!matches(name)) continue;

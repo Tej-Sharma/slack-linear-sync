@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -98,9 +98,7 @@ vi.mock("expo-image-manipulator", () => ({
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
 import {
-  convertPastedFilesToAttachments,
   isComposerImageAttachment,
-  isPastedFileUri,
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
@@ -179,7 +177,6 @@ describe("composer file attachments", () => {
       mocks.manipulate.mockImplementation((source: string | Size) => {
         let size = typeof source === "string" ? native.size : source;
         const context = {
-          release: vi.fn(),
           resize(next: Size) {
             native.resizes.push(next);
             size = next;
@@ -211,10 +208,7 @@ describe("composer file attachments", () => {
         const result = await pickComposerImages({ existingCount: 0 });
 
         expect(mocks.pickMedia).toHaveBeenCalledWith(expect.objectContaining({ base64: false }));
-        expect(mocks.manipulate).toHaveBeenCalledWith(photo.uri, {
-          maxWidth: 2000,
-          maxHeight: 2000,
-        });
+        expect(mocks.manipulate).toHaveBeenCalledWith(photo.uri);
         expect(mocks.readBase64).not.toHaveBeenCalled();
         expect(result).toEqual({
           images: [
@@ -416,7 +410,6 @@ describe("composer file attachments", () => {
         Buffer.from("<!doctype html><title>404</title>").toString("base64"),
       );
       mocks.manipulate.mockReturnValue({
-        release: vi.fn(),
         renderAsync: async () => {
           throw new Error("Could not decode image");
         },
@@ -532,7 +525,6 @@ describe("composer file attachments", () => {
       }));
       mocks.manipulate.mockImplementation(() => {
         const context = {
-          release: vi.fn(),
           resize: (size: unknown) => {
             resize(size);
             return context;
@@ -669,11 +661,17 @@ describe("composer file attachments", () => {
     expect(mocks.copy).not.toHaveBeenCalled();
   });
 
-  it("copies an Android file whose provider reports no size and only streams", async () => {
+  it.each([0])("copies an Android SAF file when the picker size is %s", async (size) => {
+    const reader = {
+      readBytes: vi
+        .fn()
+        .mockReturnValueOnce(new Uint8Array(42))
+        .mockReturnValueOnce(new Uint8Array()),
+      close: vi.fn(),
+    };
+    const writer = { writeBytes: vi.fn(), close: vi.fn() };
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
-    mocks.open.mockImplementation(() => {
-      throw new Error("The content provider may not support random access.");
-    });
+    mocks.open.mockImplementation((uri: string) => (uri.startsWith("content:") ? reader : writer));
     mocks.pickFile.mockResolvedValue({
       canceled: false,
       assets: [
@@ -681,7 +679,7 @@ describe("composer file attachments", () => {
           uri: "content://shared/report",
           name: "report.pdf",
           mimeType: "application/pdf",
-          size: 0,
+          size,
         },
       ],
     });
@@ -730,23 +728,5 @@ describe("composer file attachments", () => {
     expect(mocks.delete.mock.calls).toEqual([
       [`${mocks.documentUri}/t3-composer-attachments/${fileName}`],
     ]);
-  });
-});
-
-describe("pasted files", () => {
-  it("attaches a file staged by the iOS composer under its original name", async () => {
-    sizeOtherFilesAs(5);
-    const directory = "file:///tmp/t3-composer-paste";
-    const id = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
-    const uri = `${directory}/${id}-Q3%20report%20100%25.pdf`;
-    expect([uri, `${directory}/${id}.png`].map(isPastedFileUri)).toEqual([true, false]);
-
-    const result = await convertPastedFilesToAttachments({ uris: [uri], maxBytes: 10 });
-
-    expect(result).toMatchObject({
-      attachments: [{ type: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 }],
-      error: null,
-    });
-    expect(mocks.delete).toHaveBeenCalledWith(uri);
   });
 });

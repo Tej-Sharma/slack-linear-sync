@@ -1,6 +1,6 @@
 import { T, msg, useGT, useMessages } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
-import type { WorktreeSetupSnapshot, WorktreeSetupStage } from "@t3tools/contracts/worktreeSetup";
+import { type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@t3tools/contracts";
 import { worktreeSetupStageLabel } from "@t3tools/client-runtime/contract-labels";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
@@ -21,7 +21,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
@@ -44,14 +43,13 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
-  const locale = useFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   if (!Number.isFinite(start)) return null;
   if (endedAt) {
     const elapsed = Date.parse(endedAt) - start;
     return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
   }
-  return live ? <span ref={tickLiveDuration(start, m, locale)} /> : null;
+  return live ? <span ref={tickLiveDuration(start, m)} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
@@ -195,10 +193,7 @@ function StageRow({
       trailing={
         <>
           {trailing ? (
-            <span
-              dir="ltr"
-              className="max-w-1/2 min-w-0 truncate text-xs text-muted-foreground tabular-nums"
-            >
+            <span className="max-w-1/2 min-w-0 truncate text-xs text-muted-foreground tabular-nums">
               {trailing}
             </span>
           ) : null}
@@ -413,22 +408,7 @@ export function WorktreeSetupCard({
         ) : null}
       </div>
       {detailsOpen ? (
-        <>
-          <SetupDetails
-            snapshot={snapshot}
-            projectRoot={checkingProject ? projectRoot : undefined}
-          />
-          {collapsed && setupStage?.status === "failed" ? (
-            <>
-              {setupStage.detail ? (
-                <p className="mb-1 ml-8 wrap-anywhere text-xs text-muted-foreground tabular-nums">
-                  {setupStage.detail}
-                </p>
-              ) : null}
-              {setupStage.tail.length > 0 ? <OutputTail lines={setupStage.tail} failed /> : null}
-            </>
-          ) : null}
-        </>
+        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
       ) : null}
     </section>
   );

@@ -1,4 +1,3 @@
-import { foldSearchText } from "@t3tools/shared/path";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -101,12 +100,11 @@ export function filterCodeLanguages<T extends CodeBlockLanguage>(
   const needle = query.trim().toLowerCase();
   if (!needle) return items;
   const aliasId = codeLanguageEntry(needle)?.id;
-  const folded = foldSearchText(needle);
   const aliased = items.find((entry) => entry.id === aliasId);
   const matches = items.filter(
     (entry) =>
       entry !== aliased &&
-      (foldSearchText(entry.label).includes(folded) || entry.id.includes(needle)),
+      (entry.label.toLowerCase().includes(needle) || entry.id.includes(needle)),
   );
   return aliased ? [aliased, ...matches] : matches;
 }

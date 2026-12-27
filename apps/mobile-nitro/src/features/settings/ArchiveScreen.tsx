@@ -1,6 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -15,18 +13,11 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  foldSearchQuery,
-  projectSearchPathTerm,
-  rankSearchItems,
-  scoreThreadSearch,
-} from "@t3tools/shared/paletteSearch";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { Fragment, useEffect, useState } from "react";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -34,7 +25,6 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
@@ -45,7 +35,7 @@ import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.t
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 
@@ -89,10 +79,9 @@ function archivedGroups(input: {
   readonly query: string;
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
-  const query = foldSearchText(input.query.trim());
-  const foldedQuery = foldSearchQuery(input.query);
+  const query = input.query.trim().toLocaleLowerCase();
   const matches = (value: string | null | undefined) =>
-    value != null && foldSearchText(value).includes(query);
+    value?.toLocaleLowerCase().includes(query) ?? false;
   const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
   const groups: ArchivedGroup[] = [];
   for (const entry of input.snapshots) {
@@ -114,12 +103,7 @@ function archivedGroups(input: {
         matches(input.labels.get(entry.environmentId));
       const kept = groupMatches
         ? threads
-        : rankSearchItems(threads, (thread, options) =>
-            scoreThreadSearch(foldedQuery, threadSearchSubject(thread, null), 0, {
-              ...options,
-              picks: false,
-            }),
-          ).map(({ item }) => item);
+        : threads.filter((thread) => matches(thread.title) || matches(thread.branch));
       if (kept.length === 0) continue;
       groups.push({
         key: `${project.environmentId}:${project.id}`,
@@ -168,7 +152,7 @@ async function runThreadAction(
   const failure = squashAtomCommandFailure(result);
   const message =
     failure instanceof Error && failure.message.trim() !== ""
-      ? (errorDisplayMessage(failure, mNow) ?? failure.message)
+      ? failure.message
       : action === "unarchive"
         ? mNow(msg("The thread could not be unarchived."))
         : mNow(msg("The thread could not be deleted."));
@@ -245,7 +229,7 @@ function ArchivedThreadRow(props: {
       iconColor={theme.iconMuted}
       title={thread.title}
       {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
-      detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
+      detail={relativeTime(thread.archivedAt ?? thread.updatedAt, props.nowMs)}
       onPress={() => void openThreadActions(thread)}
     />
   );
@@ -332,17 +316,12 @@ export function ArchiveScreen() {
     for (const id of openedWith) appAtomRegistry.refresh(archivedSnapshotAtom(id));
   }, [openedWith]);
 
-  const symbolOf = useEnvironmentSymbol();
   const menu = filterMenu([
     filterGroup(
       m(msg({ context: "filter menu heading" })`Environment`),
       [
         { value: "all", label: m(msg("All environments")) },
-        ...environments.map((entry) => ({
-          value: entry.environmentId,
-          label: entry.label,
-          systemImage: symbolOf(entry.environmentId),
-        })),
+        ...environments.map((entry) => ({ value: entry.environmentId, label: entry.label })),
       ],
       activeEnvironmentId ?? "all",
       (value) => setEnvironmentId(value === "all" ? null : (value as EnvironmentId)),

@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Spinner } from "../ui/spinner";
@@ -45,14 +46,23 @@ const GOAL_MARKS: Readonly<Record<GoalStatus, typeof OPEN>> = {
   held: OPEN,
 };
 
-const PROJECT_MARKS: Readonly<Record<ProjectStatus, typeof OPEN | null>> = {
-  needsYou: NEEDS_YOU,
-  yourTurn: NEEDS_YOU,
-  working: WORKING,
-  done: DONE,
-  unstarted: null,
-  offline: null,
-  held: null,
+const CALM = { color: "text-muted-foreground", inside: null };
+const YOURS = {
+  color: "text-warning",
+  inside: <span className="size-2 rounded-full bg-current" />,
+};
+
+const PROJECT_MARKS: Readonly<Record<ProjectStatus, { color: string; inside: ReactNode }>> = {
+  needsYou: YOURS,
+  yourTurn: YOURS,
+  working: {
+    color: "text-info",
+    inside: <Spinner aria-hidden role="presentation" className="size-2.5" strokeWidth={4} />,
+  },
+  done: { color: "text-success", inside: <CheckIcon className="size-2.5" strokeWidth={4} /> },
+  unstarted: CALM,
+  offline: CALM,
+  held: CALM,
 };
 
 const box = "grid size-4 shrink-0 place-items-center";
@@ -74,12 +84,16 @@ export function GoalMark({ status }: { readonly status: GoalStatus }) {
   );
 }
 
-/** The end of a project's row. A project where nothing happens has no mark, only its words. */
+/** A project's hexagon, with where it stands inside. An empty one waits for nobody. */
 export function ProjectStatusMark({ status }: { readonly status: ProjectStatus }) {
-  const mark = PROJECT_MARKS[status];
-  return mark === null ? null : (
-    <span aria-hidden className={box}>
-      {mark}
+  const { color, inside } = PROJECT_MARKS[status];
+  return (
+    <span
+      aria-hidden
+      className={cn("grid size-5 shrink-0 place-items-center *:[grid-area:1/1]", color)}
+    >
+      <ProjectMark className="size-5" />
+      {inside}
     </span>
   );
 }

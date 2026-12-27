@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { doneCount, type ProjectView } from "./projects";
 import { useWorkActions } from "./useWork";
 import { useProjectNote } from "./workCopy";
-import { GoalBar, PriorityMark, ProjectMark } from "./WorkMarks";
+import { GoalBar, PriorityMark, ProjectStatusMark } from "./WorkMarks";
 
 type ColumnName = "planned" | "working" | "done";
 
@@ -79,7 +79,7 @@ function Card({ view }: { readonly view: ProjectView }) {
         className="flex w-full cursor-pointer flex-col gap-2 rounded-xl border bg-card px-3.5 py-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="flex items-center gap-2">
-          <ProjectMark className="text-primary" />
+          <ProjectStatusMark status={view.status} />
           <span className="min-w-0 flex-1 truncate text-sm font-semibold" dir="auto">
             {project.name}
           </span>

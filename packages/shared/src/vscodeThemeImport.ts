@@ -1,4 +1,3 @@
-import { graphemeBounds } from "./graphemes.ts";
 import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -8,11 +7,7 @@ import {
   getStandardThemeColors,
   readableThemeColorOn,
   localizedError,
-  mixThemeRgbColors,
-  THEME_BLACK_FOREGROUND,
-  THEME_WHITE_FOREGROUND,
   themeColorToHex,
-  themeRgbToHexColor,
 } from "./themeColors.ts";
 import {
   getThemeModes,
@@ -170,8 +165,8 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["emphasis.strong", "markup.bold"],
   ["link_uri", "markup.underline.link"],
   ["text.literal", "markup.inline.raw"],
-  ["diff.plus", "markup.inserted.diff"],
-  ["diff.minus", "markup.deleted.diff"],
+  ["diff.plus", "markup.inserted"],
+  ["diff.minus", "markup.deleted"],
 ];
 
 function parseTokenColors(
@@ -261,10 +256,19 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
-// Empty when the first cluster alone is too long, so callers fall back to another name.
+let graphemeSegmenter: Intl.Segmenter | undefined;
+// Created on first use: only the web clients import this module, and Hermes lacks Intl.Segmenter.
+const themeNameGraphemes = (value: string) =>
+  // oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- web-only subpath export
+  (graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })).segment(value);
+
 export function truncateThemeName(value: string): string {
-  if (value.length <= 48) return value;
-  return value.slice(0, graphemeBounds(value, 48).start);
+  let end = 0;
+  for (const { index, segment } of themeNameGraphemes(value)) {
+    if (index + segment.length > 48) return value.slice(0, end);
+    end = index + segment.length;
+  }
+  return value;
 }
 
 function resolveName(value: Record<string, unknown>, resolve: M): string {
@@ -476,33 +480,11 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
   overrides.accent = accentHex;
   overrides.focus = accentHex;
   overrides.messageAction = actionHex;
-  const actionForeground = readableOn(
+  overrides.messageActionForeground = readableOn(
     actionHex,
     derived.messageActionForeground,
     "button.foreground",
   );
-  overrides.messageActionForeground = actionForeground;
-  const actionRgb = hexToRgb(actionHex);
-  const actionForegroundRgb = hexToRgb(actionForeground);
-  const isReadableHover = (candidate: string) =>
-    contrastRatio(actionForegroundRgb, hexToRgb(candidate)) >= 4.5;
-  const buttonHoverHex =
-    actionHex === buttonHex ? solidOver(canvas, "button.hoverBackground") : null;
-  // Shading away from the label only adds contrast. The other direction is for
-  // a black or white button, which has no room left to move away.
-  const hoverShades =
-    relativeLuminance(actionForegroundRgb) > relativeLuminance(actionRgb)
-      ? [THEME_BLACK_FOREGROUND, THEME_WHITE_FOREGROUND]
-      : [THEME_WHITE_FOREGROUND, THEME_BLACK_FOREGROUND];
-  overrides.messageActionHover =
-    buttonHoverHex &&
-    standsApart(buttonHoverHex, canvasHex) &&
-    standsApart(buttonHoverHex, surfaceRaisedHex) &&
-    isReadableHover(buttonHoverHex)
-      ? buttonHoverHex
-      : (hoverShades
-          .map((shade) => themeRgbToHexColor(mixThemeRgbColors(actionRgb, shade, 0.12)))
-          .find((candidate) => candidate !== actionHex && isReadableHover(candidate)) ?? actionHex);
   overrides.accentForeground = readableOn(accentHex, derived.accentForeground, "button.foreground");
 
   const name = resolveName(value, resolve);
@@ -531,65 +513,44 @@ export function pairVsCodeThemes(
     pairedId?: (light: ThemeDefinition, dark: ThemeDefinition) => string;
   },
 ): ReadonlyArray<ThemeDefinition> {
-  const stripAppearance = (label: string) => {
-    const stripped = label.replace(/\b(?:light|dark)\b/gi, " ");
-    if (stripped === label) return label;
-    return stripped
-      .replace(/\(\s*\)|\[\s*\]/g, " ")
-      .replace(/([([])\s+/g, "$1")
-      .replace(/\s+([)\]])/g, "$1")
+  const stripAppearance = (label: string) =>
+    label
+      .replace(/\b(?:light|dark)\b/gi, " ")
       .replace(/\s+/g, " ")
-      .replace(/^[\s\-–—:/|·•]+|[\s\-–—:/|·•]+$/g, "");
-  };
+      .trim();
 
-  type Entry = { theme: ThemeDefinition; order: number };
-  const groups = new Map<string, Entry[]>();
-  const result: Entry[] = [];
+  type Group = { light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
+  const groups = new Map<string, Group>();
+  const passthrough: Array<{ theme: ThemeDefinition; order: number }> = [];
   themes.forEach((theme, order) => {
     const key = stripAppearance(theme.label);
-    if (getThemeModes(theme).length !== 1 || key === theme.label || !/[\p{L}\p{N}]/u.test(key)) {
-      result.push({ theme, order });
+    if (getThemeModes(theme).length !== 1 || key === theme.label || !/[a-z0-9]/i.test(key)) {
+      passthrough.push({ theme, order });
       return;
     }
-    groups.set(key, [...(groups.get(key) ?? []), { theme, order }]);
+    const group = groups.get(key) ?? { light: [], dark: [], order };
+    group[theme.appearance].push(theme);
+    groups.set(key, group);
   });
 
-  // Exact spellings group first. Two leftover variants then share a group across letter case
-  // only when no third leftover folds to the same name.
-  const lone = new Map<string, string[]>();
+  const paired: Array<{ theme: ThemeDefinition; order: number }> = [];
   for (const [key, group] of groups) {
-    if (group.length !== 1) continue;
-    const folded = key.toLowerCase();
-    lone.set(folded, [...(lone.get(folded) ?? []), key]);
-  }
-  for (const keys of lone.values()) {
-    const [first, second] = keys;
-    if (keys.length !== 2 || !first || !second) continue;
-    groups.get(first)?.push(...(groups.get(second) ?? []));
-    groups.delete(second);
-  }
-
-  for (const [key, group] of groups) {
-    const light = group.find((entry) => entry.theme.appearance === "light")?.theme;
-    const dark = group.find((entry) => entry.theme.appearance === "dark")?.theme;
+    const [light] = group.light;
+    const [dark] = group.dark;
     // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
     if (
       light &&
       dark &&
-      group.length === 2 &&
+      group.light.length === 1 &&
+      group.dark.length === 1 &&
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
-        const generatedId = themeIdFromName(key);
-        result.push({
-          order: Math.min(...group.map((entry) => entry.order)),
+        paired.push({
+          order: group.order,
           theme: parseThemeFile({
             version: THEME_FILE_VERSION,
-            ...(options?.pairedId
-              ? { id: options.pairedId(light, dark) }
-              : isReservedThemeId(generatedId)
-                ? { id: `${generatedId}-vscode` }
-                : {}),
+            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
             name: key,
             appearance: "light",
             colors: light.colors,
@@ -601,23 +562,25 @@ export function pairVsCodeThemes(
         continue;
       } catch {}
     }
-    result.push(...group);
+    for (const theme of [...group.light, ...group.dark]) {
+      paired.push({ theme, order: group.order });
+    }
   }
 
-  return result.sort((a, b) => a.order - b.order).map((entry) => entry.theme);
+  return [...passthrough, ...paired].sort((a, b) => a.order - b.order).map((entry) => entry.theme);
 }
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  let end = label.length;
-  while (end > 0) {
-    const stem = label.slice(0, end).trimEnd();
+  const base = Array.from(themeNameGraphemes(label), ({ segment }) => segment);
+  while (base.length > 0) {
+    const stem = base.join("").trimEnd();
     const name = `${stem}${suffix}`;
     const id = themeIdFromName(name);
     if (name.length <= 48 && id.split("-").at(-1) === suffixId && id !== themeIdFromName(stem)) {
       return name;
     }
-    end = graphemeBounds(label, end - 1).start;
+    base.pop();
   }
   return suffix.trimStart();
 }

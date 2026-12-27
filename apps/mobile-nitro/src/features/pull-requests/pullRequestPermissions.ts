@@ -5,16 +5,13 @@ import {
   canEditPullRequestMaintainerEdits,
   canResolvePullRequestThread,
 } from "@t3tools/client-runtime/pull-request-editing";
-import {
-  canReactPullRequestComment,
-  canReactPullRequestDescription,
-} from "@t3tools/client-runtime/pull-request-reactions";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import type {
+  EnvironmentId,
   PullRequestComment,
   PullRequestDetail,
   PullRequestReviewThread,
-} from "@t3tools/contracts/pullRequest";
+} from "@t3tools/contracts";
 
 import { useMemo } from "react";
 
@@ -92,7 +89,7 @@ export function usePullRequestPermissions(
         pr?.capabilities.labels === true &&
         pr.viewerPermissions.labels !== false,
       canSetLabels,
-      canReact: connected && canSetReaction && pr !== null && canReactPullRequestDescription(pr),
+      canReact: connected && canSetReaction && pr?.capabilities.reactions === true,
       canReactComment: (comment: Pick<PullRequestComment, "kind">) =>
         connected && canSetReaction && pr !== null && canReactPullRequestComment(pr, comment),
       canRequestReviewers:

@@ -1,16 +1,16 @@
-import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   ProjectMonogramText,
+  sameThreadGroup,
   type ProjectIconColor,
   type ProjectIconOverride,
-} from "@t3tools/contracts/project";
+  type ThreadGroup,
+} from "@t3tools/contracts";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
 import * as Schema from "effect/Schema";
 import emojiRegex from "emoji-regex";
 import { msg } from "gt-i18n";
 import { icons, type Icons } from "lucide";
-import { searchIconNames } from "./iconSearch.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { threadGroupEditTargets, threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
 
@@ -72,12 +72,19 @@ const suggestions = [
 
 let iconNames: string[] | undefined;
 
-export function groupIconNames(query: string): ReadonlyArray<string> {
-  if (!query.trim()) return suggestions;
+export function groupIconNames(query: string) {
+  const filter = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
+  if (!filter) return suggestions;
   iconNames ??= Object.keys(icons).map((name) =>
     (name.match(/[A-Z][a-z]*|[0-9]+[a-z]*/g) ?? []).join("-").toLowerCase(),
   );
-  return searchIconNames(iconNames, query) ?? suggestions;
+  const matches = iconNames.filter((name) => name.includes(filter));
+  const exact = matches.indexOf(filter);
+  if (exact > 0) {
+    matches.splice(exact, 1);
+    matches.unshift(filter);
+  }
+  return matches.slice(0, 60);
 }
 
 export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide" }>) {

@@ -1,19 +1,21 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
+import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
+  type EnvironmentId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -32,7 +34,6 @@ import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
-import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -111,11 +112,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
   const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
-  const parsedError = error ? splitMoreInfoLink(error) : null;
-  const updateFailure =
-    updateState.status === "failed"
-      ? splitMoreInfoLink(serverUpdateFailureText(updateState, messages))
-      : null;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -252,14 +248,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })
               }
             />
-            <SettingsSection>
-              <ListRow
-                icon="person.2"
-                label={gt`Sharing & access`}
-                description={gt`Clients and pairing links`}
-                onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
-              />
-            </SettingsSection>
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}
@@ -284,21 +272,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   : gt`This connection does not have permission to manage the environment.`}
               </Text>
             ) : null}
-            {parsedError ? (
+            {error ? (
               <Text selectable className="px-2 text-sm text-danger-foreground">
-                {parsedError.text}
-                {parsedError.moreInfoUrl ? (
-                  <>
-                    {" "}
-                    <Text
-                      accessibilityRole="link"
-                      className="underline"
-                      onPress={() => void tryOpenExternalUrl(parsedError.moreInfoUrl!)}
-                    >
-                      {gt`More info`}
-                    </Text>
-                  </>
-                ) : null}
+                {error}
               </Text>
             ) : null}
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
@@ -327,9 +303,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           ? gt`Restarting and reconnecting…`
                           : gt`Downloading update…`}
                       </Text>
-                    ) : updateFailure ? (
+                    ) : updateState.status === "failed" ? (
                       <Text selectable className="text-sm text-danger-foreground">
-                        {updateFailure.text}
+                        {serverUpdateFailureText(updateState, messages)}
                       </Text>
                     ) : null}
                     {checkedRelease && !updatesDenial ? (
@@ -349,13 +325,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       </Text>
                     ) : null}
                   </View>
-                  {updateFailure?.moreInfoUrl ? (
-                    <SettingsActionRow
-                      icon="safari"
-                      label={gt`More info`}
-                      onPress={() => void tryOpenExternalUrl(updateFailure.moreInfoUrl!)}
-                    />
-                  ) : null}
                   {supportUrl ? (
                     <SettingsActionRow
                       icon="questionmark.bubble"
@@ -432,17 +401,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               ? gt`${{
                                   version: provider.installed
                                     ? (provider.version ?? gt`Version unknown`)
-                                    : provider.driver !== "acpRegistry" &&
-                                        isProviderCheckPending(provider)
-                                      ? gt`Checking…`
-                                      : gt`Not installed`,
+                                    : gt`Not installed`,
                                 }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
                               : provider.installed
                                 ? (provider.version ?? gt`Version unknown`)
-                                : provider.driver !== "acpRegistry" &&
-                                    isProviderCheckPending(provider)
-                                  ? gt`Checking…`
-                                  : gt`Not installed`}
+                                : gt`Not installed`}
                           </Text>
                           {provider.updateState && provider.updateState.status !== "idle" ? (
                             <Text

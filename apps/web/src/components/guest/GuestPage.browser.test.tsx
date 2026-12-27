@@ -1,16 +1,18 @@
-import { GuestShareId, MessageId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
-} from "@t3tools/contracts/guestShare";
-import { GuestStreamEvent, type GuestShareView } from "@t3tools/contracts/guestStream";
-import {
+  GuestShareId,
+  GuestStreamEvent,
+  MessageId,
   OrchestrationV2ThreadHistoryPage,
+  ProviderDriverKind,
+  RunId,
+  TurnItemId,
+  type GuestShareView,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
