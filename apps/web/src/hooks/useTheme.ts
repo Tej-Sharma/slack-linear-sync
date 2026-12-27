@@ -1,5 +1,5 @@
-import * as Function from "effect/Function";
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import { pipe } from "effect/Function";
+import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
@@ -483,10 +483,7 @@ function subscribe(listener: () => void): () => void {
       window.removeEventListener("storage", handleStorageChange);
     };
     // Changes made while nothing listened (e.g. since first paint) fired no event.
-    const previous = lastSnapshot;
-    const next = readSnapshot();
-    applyTheme(next, { suppressTransitions: true });
-    if (next !== previous) emitChange();
+    applyTheme(readSnapshot(), { suppressTransitions: true });
   }
 
   return () => {
@@ -531,7 +528,7 @@ export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
-    Function.pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
+    pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
     // A whole theme replaces the mix; retain it to restore on a failed preference write.
     const previousHalvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);

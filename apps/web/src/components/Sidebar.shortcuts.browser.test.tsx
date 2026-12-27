@@ -1,6 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ORCHESTRATION_V2_WS_METHODS, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,7 +21,6 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { openApp } from "../../test/openApp";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer.
@@ -55,19 +53,28 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  await using app = await openApp(path(first.id));
+  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -76,7 +83,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(app.router.history.location.pathname).toBe(path(second.id));
+    expect(router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -84,7 +91,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(app.router.history.location.pathname).toBe(path(second.id));
+  expect(router.history.location.pathname).toBe(path(second.id));
 });
 
 it("moves between tasks with T3's thread keys", async () => {
@@ -259,7 +266,7 @@ it.each([
 });
 
 /** The window with one project, its main chat, a side chat, and one thing that came in. */
-async function openProjectWork(name: string) {
+async function openProjectWork(name: string, goals: ReadonlyArray<string> = []) {
   const project = {
     id: name,
     at: "2026-03-17T18:00:00.000Z",
@@ -317,7 +324,17 @@ async function openProjectWork(name: string) {
         marks: [],
         pages: [],
         projects: [project],
-        goals: [],
+        goals: goals.map((text) => ({
+          id: text,
+          at: project.at,
+          createdAt: project.at,
+          project: name,
+          text,
+          doneAt: null,
+          chat: null,
+          from: null,
+          askedAt: null,
+        })),
         placed: [],
       }),
     ],
@@ -384,9 +401,13 @@ async function openProjectWork(name: string) {
   };
 }
 
+/** A project in the list: its name, and where it stands. */
+const projectRow = (name: string) =>
+  page.getByRole("button", { name: new RegExp(`^${name}\\s*Your turn`) });
+
 it("goes from a project to its main chat, and back", async () => {
   await using app = await openProjectWork("Payments");
-  await userEvent.click(page.getByRole("button", { name: "Payments", exact: true }).first());
+  await userEvent.click(projectRow("Payments"));
   await expect.element(page.getByRole("heading", { name: "Payments" })).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: /^Main chat/ }));
@@ -421,8 +442,7 @@ it("puts what came in into its project, and tells the main chat about it", async
 
 it("closes a project from the list, and takes it back", async () => {
   await using _app = await openProjectWork("Shipping");
-  const row = page.getByRole("button", { name: "Shipping", exact: true }).first();
-  await userEvent.hover(row);
+  await userEvent.hover(projectRow("Shipping"));
   await userEvent.click(page.getByRole("button", { name: "Close Shipping" }));
   await expect
     .element(page.getByRole("button", { name: "Close Shipping" }))
@@ -431,11 +451,30 @@ it("closes a project from the list, and takes it back", async () => {
   await expect.element(page.getByRole("button", { name: "Close Shipping" })).toBeInTheDocument();
 });
 
+it("asks before it closes a project with open goals, and keeps a finished one until then", async () => {
+  await using _app = await openProjectWork("Refunds", ["Pay money back"]);
+  await expect.element(page.getByText("Your turn · 0 of 1 goals done")).toBeVisible();
+  const close = page.getByRole("button", { name: "Close Refunds" });
+  await userEvent.hover(projectRow("Refunds"));
+  await userEvent.click(close);
+  await expect.element(page.getByText(/^1 goal is not done yet\./)).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  await userEvent.click(projectRow("Refunds"));
+
+  await userEvent.click(page.getByRole("button", { name: "More about Pay money back" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Mark as done" }));
+  await expect.element(page.getByText("All goals done · Close it?")).toBeVisible();
+  // Nothing is open any more, so this time it does not ask.
+  await userEvent.click(page.getByRole("button", { name: "Close this project" }));
+  await expect.element(page.getByText("Closed. Something new brings it back.")).toBeVisible();
+  await expect.element(close).not.toBeInTheDocument();
+});
+
 it("puts something new into the project it is dropped on", async () => {
   await using app = await openProjectWork("Receipts");
   await userEvent.dragAndDrop(
     page.getByRole("button", { name: /The receipt has no date/ }),
-    page.getByRole("button", { name: "Receipts", exact: true }).first(),
+    projectRow("Receipts"),
   );
   await vi.waitFor(() => expect(app.note()).toContain("- [ ] The receipt has no date"));
   await expect

@@ -5,21 +5,15 @@ import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import { AuthSessionId, EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts/environment";
-import {
+  AuthSessionId,
+  AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  EnvironmentId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
-  type EnvironmentOrchestrationShellSnapshotQuery,
-  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
-  type EnvironmentOrchestrationThreadHistoryQuery,
-} from "@t3tools/contracts/environmentHttp";
-import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ThreadBoundedSnapshot,
@@ -29,12 +23,16 @@ import {
   OrchestrationV2ShellResumable,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2GetShellSnapshotError,
+  ProviderDriverKind,
+  type EnvironmentOrchestrationShellSnapshotQuery,
+  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
+  type EnvironmentOrchestrationThreadHistoryQuery,
   type OrchestrationV2SubscribeShellInput,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ShellStreamItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -48,12 +46,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
-import * as Rpc from "effect/rpc/Rpc";
-import * as RpcGroup from "effect/rpc/RpcGroup";
-import * as RpcServer from "effect/rpc/RpcServer";
-import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import { HttpRouter, HttpServer } from "effect/http";
+import { Rpc, RpcGroup, RpcServer, RpcSerialization } from "effect/rpc";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
@@ -139,9 +133,7 @@ const CLIENT_SHELL_OPT_INS = {
   omitOlderSettled: "1",
   compactShell: "1",
   compactIds: "1",
-} satisfies Required<
-  Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom" | "eventLogId">
->;
+} satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
@@ -154,14 +146,8 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-} satisfies Required<
-  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
->;
-type ShellResumeField =
-  | "afterSequence"
-  | "eventLogId"
-  | "httpSnapshotFallback"
-  | "knownProjectIdentities";
+} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -179,7 +165,7 @@ const clientShellResumeQuery = (resumeFrom: number) =>
   query({
     ...CLIENT_SHELL_OPT_INS,
     resumeFrom: String(resumeFrom),
-  } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "eventLogId">>);
+  } satisfies Required<typeof EnvironmentOrchestrationShellSnapshotQuery.Type>);
 
 const decodeThreadSnapshot = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadDetailSnapshot)),

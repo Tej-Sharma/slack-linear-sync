@@ -2,9 +2,9 @@ import {
   AuthEnvironmentMaintainScope,
   sessionGrantsScope,
   type AuthSessionState,
-} from "@t3tools/contracts/auth";
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
-import type { ServerProvider } from "@t3tools/contracts/server";
+  type ExecutionEnvironmentCapabilities,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import {
   CLI_RELEASES_PAGE_URL,
   cliReleaseChannelOf,

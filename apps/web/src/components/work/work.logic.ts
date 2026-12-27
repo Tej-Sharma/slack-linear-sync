@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed, isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -287,7 +287,7 @@ export function finishBlocker({ chats }: ThreadTask): "asks" | "running" | null 
   return open.some(({ state }) => RUNNING.has(state)) ? "running" : null;
 }
 
-export function activityAt(thread: EnvironmentThreadShell): string {
+function activityAt(thread: EnvironmentThreadShell): string {
   const run = thread.latestRun;
   return (
     run?.completedAt ??

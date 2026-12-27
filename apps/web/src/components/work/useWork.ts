@@ -5,14 +5,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -28,9 +28,11 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { apartId, keptItem, type Goal, type Placed, type Project } from "./projectData";
 import {
   buildWork,
+  doneCount,
   growRequest,
   mainBrief,
   startRequest,
+  workingCount,
   type ProjectView,
   type Work,
 } from "./projects";
@@ -549,7 +551,26 @@ export function useWorkActions() {
       updateProject(id, () => ({ snoozed: { until, at: nowIso() } })),
     wakeProject: (id: string) => updateProject(id, () => ({ snoozed: null, closedAt: null })),
     /** Agents that work finish first. What they still ask for keeps to the project's page. */
-    closeProject: ({ project }: ProjectView) => {
+    closeProject: async (view: ProjectView) => {
+      const { project, goals, status } = view;
+      const open = goals.length - doneCount(goals);
+      const isWorking = workingCount(view) > 0 || status === "working" || status === "offline";
+      const reasons = [
+        open === 0
+          ? null
+          : open === 1
+            ? gt`1 goal is not done yet.`
+            : gt`${{ count: open }} goals are not done yet.`,
+        isWorking ? gt`An agent still works on it, and finishes first.` : null,
+      ].filter((reason) => reason !== null);
+      if (reasons.length > 0) {
+        const question = gt`Close ${{ project: project.name }}?`;
+        const isSure = await requestConfirmDialog(
+          [question, ...reasons, gt`Its chats and tickets stay.`].join("\n"),
+          { initialFocus: "confirm" },
+        );
+        if (isSure !== true) return;
+      }
       updateProject(project.id, () => ({ closedAt: nowIso(), snoozed: null }));
       tell(gt`Closed ${{ project: project.name }}`, () =>
         updateProject(project.id, () => ({ closedAt: null, snoozed: project.snoozed })),

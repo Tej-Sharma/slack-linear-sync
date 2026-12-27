@@ -2,21 +2,18 @@ import "../../composer-markdown-math";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   EnvironmentContextRecord,
-  ThreadContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts/composerContext";
+  ThreadContextRecord,
+} from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import {
-  indexOfStandaloneTerminalLabel,
-  legacyReviewCommentSpans,
-} from "@t3tools/shared/composerContextLegacy";
+import { legacyReviewCommentSpans } from "@t3tools/shared/composerContextLegacy";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
@@ -102,13 +99,18 @@ function trailingLegacyContext(text: string, end: number) {
   return null;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string>): string {
   let result = prompt;
   for (const header of headers) {
     const match = /^(.+?) lines? (\d+(?:-\d+)?)$/.exec(header);
     if (!match) continue;
     const label = `@${match[1]!.trim().toLowerCase().replace(/\s+/g, "-")}:${match[2]}`;
-    const index = indexOfStandaloneTerminalLabel(result, label);
+    const labelPattern = new RegExp(`(?<![\\w@.-])${escapeRegExp(label)}(?![\\d-])`);
+    const index = result.search(labelPattern);
     if (index < 0) continue;
     let end = index + label.length;
     let start = index;

@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
@@ -105,11 +105,11 @@ function ProjectMenu({ view }: { readonly view: ProjectView }) {
             <MenuSeparator />
           </>
         )}
-        {view.project.closedAt === null ? (
-          <MenuItem onClick={() => actions.closeProject(view)}>
+        {view.place === "away" ? null : (
+          <MenuItem onClick={() => void actions.closeProject(view)}>
             <T>Close this project</T>
           </MenuItem>
-        ) : null}
+        )}
         <MenuItem
           variant="destructive"
           onClick={() => {
@@ -128,7 +128,7 @@ function ProjectMenu({ view }: { readonly view: ProjectView }) {
 function PlaceNote({ view, nowMs }: { readonly view: ProjectView; readonly nowMs: number }) {
   const actions = useWorkActions();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const { id, closedAt, snoozed } = view.project;
+  const { id, snoozed } = view.project;
   if (view.place === "open") return null;
   const wake = (label: ReactNode) => (
     <Button size="sm" variant="outline" onClick={() => actions.wakeProject(id)}>
@@ -148,23 +148,21 @@ function PlaceNote({ view, nowMs }: { readonly view: ProjectView; readonly nowMs
               earlier if something urgent comes in.
             </T>
           )
-        ) : closedAt !== null ? (
+        ) : view.place === "away" ? (
           <T>Closed. Something new brings it back.</T>
-        ) : view.place === "finished" ? (
-          <T>Everything is done. It leaves the list tomorrow, and something new brings it back.</T>
         ) : (
-          <T>Everything is done. Something new brings it back.</T>
+          <T>Everything is done. It stays in the list until you close it.</T>
         )}
       </p>
       {view.place === "snoozed" ? (
         wake(<T>Bring back now</T>)
-      ) : closedAt !== null ? (
+      ) : view.place === "away" ? (
         wake(<T>Open again</T>)
-      ) : view.place === "finished" ? (
-        <Button size="sm" variant="outline" onClick={() => actions.closeProject(view)}>
-          <T>Close now</T>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => void actions.closeProject(view)}>
+          <T>Close this project</T>
         </Button>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -213,7 +211,8 @@ function MainChatCard({
   const { openMain } = useWorkActions();
   const session = view.main?.main ?? null;
   const machine = session === null ? null : machineName(session);
-  const status = session === null ? "unstarted" : agentStatus(session, false);
+  // A main chat waits for the user like any chat, until everything is done.
+  const status = session === null ? "unstarted" : agentStatus(session, view.status !== "done");
   return (
     <button
       type="button"

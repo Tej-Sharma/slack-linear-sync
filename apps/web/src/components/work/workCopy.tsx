@@ -1,7 +1,13 @@
 import { msg, useGT, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
-import type { GoalStatus } from "./projects";
+import {
+  doneCount,
+  workingCount,
+  type GoalStatus,
+  type ProjectStatus,
+  type ProjectView,
+} from "./projects";
 import type { Priority } from "./taskPage";
 import { type AgentStatus, type IncomingItem, type WorkReason, type WorkTask } from "./work.logic";
 
@@ -76,6 +82,42 @@ export const GOAL_LABEL: Readonly<Record<GoalStatus, string>> = {
   held: msg("For later"),
   done: msg("Done"),
 };
+
+const PROJECT_LABEL: Readonly<Record<ProjectStatus, string>> = {
+  unstarted: msg("Not started"),
+  working: msg("Working"),
+  offline: msg("Not connected"),
+  needsYou: msg("Needs you"),
+  yourTurn: msg("Your turn"),
+  held: msg("For later"),
+  done: msg("Done"),
+};
+
+/** Where a project stands, in a few words. */
+export function useProjectNote(view: ProjectView): string {
+  const gt = useGT();
+  const m = useMessages();
+  const { status, goals } = view;
+  const agents = workingCount(view);
+  if (status === "done" && goals.length > 0) return gt`All goals done`;
+  if (status !== "working" || agents === 0) return m(PROJECT_LABEL[status]);
+  return agents === 1 ? gt`1 agent works` : gt`${{ count: agents }} agents work`;
+}
+
+/** The second line of a project in the list. */
+export function useProjectLine(view: ProjectView): string {
+  const gt = useGT();
+  const note = useProjectNote(view);
+  const { status, goals } = view;
+  if (status === "done") return gt`${{ note }} · Close it?`;
+  if (goals.length === 0) return note;
+  const done = doneCount(goals);
+  const count = goals.length;
+  // Next to the longer words, the row has no room for "goals".
+  return status === "working" || status === "offline"
+    ? gt`${{ note }} · ${{ done }} of ${{ count }} done`
+    : gt`${{ note }} · ${{ done }} of ${{ count }} goals done`;
+}
 
 export function WorkDot({ task }: { task: Pick<WorkTask, "group" | "reason"> }) {
   return (

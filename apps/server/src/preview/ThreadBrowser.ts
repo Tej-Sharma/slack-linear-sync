@@ -1,6 +1,9 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewError } from "@t3tools/contracts/preview";
-import { type BrowserLinkTarget, DEFAULT_BROWSER_LINK_TARGET } from "@t3tools/contracts/settings";
+import {
+  type BrowserLinkTarget,
+  DEFAULT_BROWSER_LINK_TARGET,
+  type PreviewError,
+  type ThreadId,
+} from "@t3tools/contracts";
 import {
   CLIENT_SETTINGS_FILE_NAME,
   decodeClientSettingsJson,

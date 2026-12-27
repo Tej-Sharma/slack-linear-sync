@@ -7,10 +7,10 @@ import {
   ApprovalRequestId,
   EnvironmentId,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+} from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
@@ -185,7 +185,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
     threadId,
   )([
     { id: pending, status: "pending" },
-    { id: resolved, status: "resolved", answers: { first: "Sent" } },
+    { id: resolved, status: "resolved" },
   ]);
 
   expect(store.getComposerDraft(keep)?.prompt).toBe("Answer context");

@@ -1,11 +1,8 @@
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import type { VcsListRefsResult } from "@t3tools/contracts/git";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import type { VcsListRefsResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -80,17 +77,13 @@ vi.mock("./threads", () => ({
       input,
     }: {
       environmentId: string;
-      input: { branch: string; worktreePath?: string | null; expectedBranch?: string | null };
+      input: { branch: string; worktreePath: string | null };
     }) => {
       state.metadataRequests.push({ environmentId, branch: input.branch });
       if (!state.scopes.has(AuthOrchestrationOperateScope)) {
         return AsyncResult.failure(Cause.fail(new Error("Task operation denied")));
       }
-      const { expectedBranch, ...next } = input;
-      if (expectedBranch !== undefined && expectedBranch !== state.thread.branch) {
-        return AsyncResult.failure(Cause.fail(new Error("Thread branch changed")));
-      }
-      Object.assign(state.thread, next);
+      Object.assign(state.thread, input);
       return AsyncResult.success(undefined);
     },
   },
@@ -187,19 +180,6 @@ describe("thread Git mutation permissions", () => {
     expect(state.pushes).toBe(1);
     expect(state.thread.branch).toBe("main");
     expect(state.metadataRequests).toEqual([]);
-  });
-
-  it("keeps a thread that moved while its commit on a new branch ran where it is", async () => {
-    state.scopes.add(AuthOrchestrationOperateScope);
-    state.afterGitAction = () => {
-      state.thread = { ...state.thread, branch: "later", worktreePath: "/repo-later" };
-    };
-    await useSelectedThreadGitActions().onRunSelectedThreadGitAction({
-      action: "commit",
-      featureBranch: true,
-    });
-    expect(state.thread).toMatchObject({ branch: "later", worktreePath: "/repo-later" });
-    expect(state.results.map((result) => result.type)).toEqual(["success"]);
   });
 
   it("runs a tracked repository's actions in its folder without touching the thread", async () => {

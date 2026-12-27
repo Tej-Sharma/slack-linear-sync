@@ -3,13 +3,14 @@ import type { ReactNode } from "react";
 
 import { doneCount, type ProjectView } from "./projects";
 import { useWorkActions } from "./useWork";
+import { useProjectNote } from "./workCopy";
 import { GoalBar, PriorityMark, ProjectMark } from "./WorkMarks";
 
 type ColumnName = "planned" | "working" | "done";
 
 /** A project stands in Working from its first agent until its last goal is done. */
-function columnOf({ place, main, goals, project }: ProjectView): ColumnName {
-  if (place === "finished" || place === "away" || project.closedAt !== null) return "done";
+function columnOf({ place, main, goals }: ProjectView): ColumnName {
+  if (place === "finished" || place === "away") return "done";
   const isStarted = main !== null || goals.some(({ status }) => status !== "open");
   return isStarted ? "working" : "planned";
 }
@@ -100,29 +101,11 @@ function Card({ view }: { readonly view: ProjectView }) {
   );
 }
 
-/** Who waits and who works, or what the project is for when nothing happens in it. */
+/** Where the project stands, or what it is for before it starts. */
 function CardNote({ view }: { readonly view: ProjectView }) {
-  const gt = useGT();
-  const { place, goals, project, mark } = view;
+  const note = useProjectNote(view);
+  const { place, project, status } = view;
   if (place === "snoozed") return <T>Snoozed</T>;
-  if (project.closedAt !== null && place !== "open") return <T>Closed</T>;
-  const waiting = goals.filter(({ status }) => status === "needsYou").length;
-  const working = goals.filter(({ status }) => status === "working").length;
-  const parts = [
-    waiting === 0
-      ? mark === "needsYou"
-        ? gt`Needs you`
-        : null
-      : waiting === 1
-        ? gt`1 goal needs you`
-        : gt`${{ count: waiting }} goals need you`,
-    working === 0
-      ? mark === "working"
-        ? gt`Working`
-        : null
-      : working === 1
-        ? gt`1 agent works`
-        : gt`${{ count: working }} agents work`,
-  ].filter((part) => part !== null);
-  return parts.length === 0 ? project.about : parts.join(", ");
+  if (place === "away") return <T>Closed</T>;
+  return status === "unstarted" && project.about !== "" ? project.about : note;
 }

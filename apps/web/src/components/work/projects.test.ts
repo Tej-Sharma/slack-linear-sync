@@ -1,10 +1,19 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { keptItem, type Goal, type Placed, type Project } from "./projectData";
-import { buildWork, mainBrief, noteFile, projectNote, projectOfChat, type Work } from "./projects";
+import {
+  buildWork,
+  mainBrief,
+  noteFile,
+  projectNote,
+  projectOfChat,
+  workingCount,
+  type ProjectStatus,
+  type Work,
+} from "./projects";
 import { at, came, chat, mark, NOW, pulls, running, startedBy, ticket } from "./workTestFixtures";
 import {
   isSameWork,
@@ -95,7 +104,7 @@ const titles = (work: Work) => work.list.needsYou.map((task) => `${task.reason} 
 describe("the main chat of a project", () => {
   it("is not in Needs you only because it waits for the next message", () => {
     const work = make({});
-    expect([titles(work), work.projects[0]?.mark]).toEqual([[], null]);
+    expect([titles(work), work.projects[0]?.status]).toEqual([[], "yourTurn"]);
     expect(titles(make({ threads: [chat("pay-main", { lastVisitedAt: at(9) })] }))).toEqual([
       "finished pay",
     ]);
@@ -247,12 +256,12 @@ describe("where a project is", () => {
     expect(places(make({ projects, ...wrote(12) }))).toEqual([["pay", "open"]]);
   });
 
-  it("is finished today and away tomorrow once every goal is done", () => {
-    const goals = (doneAt: string) => [goal("a", { doneAt }), goal("b", { doneAt: at(1, 20) })];
-    expect(places(make({ goals: goals(at(12)) }))).toEqual([["pay", "finished"]]);
-    expect(places(make({ goals: goals(at(12, 24)) }))).toEqual([["pay", "away"]]);
-    const threads = [running("pay-main")];
-    expect(places(make({ goals: goals(at(12)), threads }))).toEqual([["pay", "open"]]);
+  it("waits for the user to close it once every goal is done, also days later", () => {
+    const goals = [goal("a", { doneAt: at(12, 20) }), goal("b", { doneAt: at(1, 20) })];
+    expect(places(make({ goals }))).toEqual([["pay", "finished"]]);
+    expect(places(make({ goals, threads: [running("pay-main")] }))).toEqual([["pay", "open"]]);
+    const projects = [project("pay", { closedAt: at(11) })];
+    expect(places(make({ goals, projects }))).toEqual([["pay", "away"]]);
   });
 
   it("leaves the list when it is closed, and comes back when a person writes", () => {
@@ -274,6 +283,59 @@ describe("where a project is", () => {
       threads: [],
     });
     expect(work.projects.map((view) => view.project.id)).toEqual(["top", "first", "second", "low"]);
+  });
+});
+
+describe("the status of a project", () => {
+  const status = (setup: Setup) => make(setup).projects[0]?.status;
+  const noChat = { projects: [project("pay", { main: null })], threads: [] };
+  const offline = { connectionPhase: "offline" } as const;
+  const done = goal("done", { doneAt: at(9) });
+
+  it.each<[string, Setup, ProjectStatus]>([
+    ["nobody started it", { ...noChat, goals: [goal("a")] }, "unstarted"],
+    [
+      "its main chat has no message yet",
+      { threads: [chat("pay-main", { latestRun: null })] },
+      "unstarted",
+    ],
+    ["its main chat works", { threads: [running("pay-main")] }, "working"],
+    ["an agent works", { goals: [goal("a")], agents: [running("a")] }, "working"],
+    [
+      "an agent stopped",
+      { goals: [goal("a")], agents: [running("a", { hasPendingApprovals: true })] },
+      "needsYou",
+    ],
+    ["the user has read the answer", { goals: [goal("a")] }, "yourTurn"],
+    [
+      "an agent finished",
+      { ...noChat, goals: [goal("a", { chat: "a" })], threads: [chat("a")] },
+      "needsYou",
+    ],
+    ["one goal is done and nothing works", { ...noChat, goals: [done, goal("a")] }, "yourTurn"],
+    ["its computer is not connected", { threads: [running("pay-main", offline)] }, "offline"],
+    [
+      "only some of its agents are not connected",
+      { threads: [running("pay-main", offline)], goals: [goal("a")], agents: [running("a")] },
+      "working",
+    ],
+    ["every goal is done", { goals: [done] }, "done"],
+    [
+      "it has no goals and its chat is closed",
+      { threads: [chat("pay-main", { settledOverride: "settled" })] },
+      "done",
+    ],
+  ])("when %s", (_, setup, expected) => {
+    expect(status(setup)).toBe(expected);
+  });
+
+  it("counts the agents that work, not the main chat", () => {
+    const work = make({
+      threads: [running("pay-main")],
+      goals: [goal("a"), goal("b")],
+      agents: [running("a"), running("scout"), running("b", offline), chat("read")],
+    });
+    expect(workingCount(work.projects[0]!)).toBe(2);
   });
 });
 

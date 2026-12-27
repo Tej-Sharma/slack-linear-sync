@@ -4,11 +4,8 @@ import {
   canEditPullRequestComment,
   canEditPullRequestMaintainerEdits,
 } from "@t3tools/client-runtime/pull-request-editing";
-import {
-  canReactPullRequestComment,
-  canReactPullRequestDescription,
-} from "@t3tools/client-runtime/pull-request-reactions";
-import type { PullRequestComment, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import type { PullRequestComment, PullRequestDetail } from "@t3tools/contracts";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { composerPullRequests } from "../../state/pull-requests";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
@@ -60,7 +57,7 @@ export function usePullRequestPermissions(params: PullRequestParams, pr: PullReq
       connected && canUpdateComment && pr !== null && canEditPullRequestComment(pr, comment),
     canReactComment: (comment: Pick<PullRequestComment, "kind">) =>
       connected && canSetReaction && pr !== null && canReactPullRequestComment(pr, comment),
-    canReact: connected && canSetReaction && pr !== null && canReactPullRequestDescription(pr),
+    canReact: connected && canSetReaction && pr?.capabilities.reactions === true,
     canComment:
       connected && canComment && pr?.capabilities.comment === true && pr.viewerPermissions.comment,
     verdicts:

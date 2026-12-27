@@ -1,8 +1,7 @@
 import { useAtomSet } from "@effect/atom-react";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { AuthProvidersManageScope, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -18,8 +17,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunToastView,
   type ProviderUpdateRun,
-  updateProvidersOn,
-} from "@t3tools/client-runtime/provider-update-all";
+} from "./ProviderUpdateLaunchNotification.logic";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -114,7 +112,25 @@ export function useProviderUpdates() {
       runs: readonly ProviderUpdateRun[],
     ) => void;
   } = {}) => {
-    const runs = await updateProvidersOn(machines, updateProvider, onMachineFinished);
+    const batches = await Promise.all(
+      machines.map(async ({ environmentId, label, candidates }) => {
+        const runs = await Promise.all(
+          candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
+            environmentId,
+            machineLabel: label,
+            driver: candidate.driver,
+            instanceId: candidate.instanceId,
+            result: await updateProvider({
+              environmentId,
+              input: { provider: candidate.driver, instanceId: candidate.instanceId },
+            }),
+          })),
+        );
+        onMachineFinished?.(environmentId, runs);
+        return runs;
+      }),
+    );
+    const runs = batches.flat();
     const view = quiet ? null : getProviderUpdateRunToastView(runs, m);
     if (view) {
       toastManager.add(

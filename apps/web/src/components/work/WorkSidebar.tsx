@@ -53,8 +53,8 @@ import {
   unsentDraft,
   type WorkTask,
 } from "./work.logic";
-import { AGENT_LABEL, PRIORITY_LABEL, REASON_LABEL, useTaskNote } from "./workCopy";
-import { ProjectMark, RowMark } from "./WorkMarks";
+import { PRIORITY_LABEL, REASON_LABEL, useProjectLine, useTaskNote } from "./workCopy";
+import { ProjectMark, ProjectStatusMark, RowMark } from "./WorkMarks";
 import { PrioritySub, SnoozeItems, TaskPlaceItems } from "./WorkMenus";
 import { WorkModeSwitch } from "./WorkModeSwitch";
 
@@ -462,39 +462,33 @@ function ProjectRow(props: {
   readonly selected: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const go = useGo();
   const actions = useWorkActions();
   const { view } = props;
   const { id, name } = view.project;
-  const isFinished = view.place === "finished";
+  const line = useProjectLine(view);
   return (
     <SidebarMenuItem>
       <TaskDrop list={props.list} onDrop={(task) => void actions.addToProject(task, view.project)}>
         <SidebarMenuButton
+          size="lg"
           isActive={props.selected}
           onClick={() => go(() => actions.openProject(id))}
         >
           <span className="grid size-5 shrink-0 place-items-center">
             <ProjectMark />
           </span>
-          <span
-            className={cn("min-w-0 flex-1 truncate", !isFinished && "text-sidebar-foreground")}
-            dir="auto"
-          >
-            {name}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span
+              className={cn("truncate", view.status !== "done" && "text-sidebar-foreground")}
+              dir="auto"
+            >
+              {name}
+            </span>
+            <span className="truncate text-xs font-normal tabular-nums">{line}</span>
           </span>
           <RowEnd buttons={3}>
-            <RowMark
-              mark={isFinished ? "done" : view.mark}
-              label={
-                isFinished
-                  ? m(AGENT_LABEL.done)
-                  : view.mark === null
-                    ? ""
-                    : m(AGENT_LABEL[view.mark])
-              }
-            />
+            <ProjectStatusMark status={view.status} />
           </RowEnd>
         </SidebarMenuButton>
       </TaskDrop>
@@ -527,7 +521,7 @@ function ProjectRow(props: {
           label={gt`Close ${{ project: name }}`}
           tooltip={gt`Close this project`}
           className={mouseButton}
-          onClick={() => actions.closeProject(view)}
+          onClick={() => void actions.closeProject(view)}
         >
           <CheckIcon />
         </SidebarHeaderIconButton>

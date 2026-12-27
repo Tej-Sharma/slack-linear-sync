@@ -1,7 +1,6 @@
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
 import {
-  activityAt,
   asPlainWords,
   asQuote,
   buildWorkList,
@@ -31,7 +30,6 @@ export interface GoalView {
   /** The agent that works on it. */
   readonly session: WorkSession | null;
   readonly priority: Priority | null;
-  readonly doneAt: string | null;
 }
 
 /** Something that came in about a project. */
@@ -44,9 +42,19 @@ export interface CameIn {
   readonly isNew: boolean;
 }
 
+/** `yourTurn`: nothing works on it, and it does not go on without the user. */
+export type ProjectStatus =
+  | "unstarted"
+  | "working"
+  | "offline"
+  | "needsYou"
+  | "yourTurn"
+  | "held"
+  | "done";
+
 export interface ProjectView {
   readonly project: Project;
-  /** `finished` is shown until the end of the day, `away` only on the Board. */
+  /** `finished` waits in the list until the user closes it, `away` is only on the Board. */
   readonly place: "open" | "snoozed" | "finished" | "away";
   readonly priority: Priority | null;
   readonly main: ThreadTask | null;
@@ -55,7 +63,7 @@ export interface ProjectView {
   readonly others: ReadonlyArray<WorkSession>;
   /** Newest first. */
   readonly cameIn: ReadonlyArray<CameIn>;
-  readonly mark: "needsYou" | "working" | null;
+  readonly status: ProjectStatus;
 }
 
 export interface Work {
@@ -68,12 +76,6 @@ type Input = Parameters<typeof buildWorkList>[0];
 /** An agent that was asked for shows up within minutes, or not at all. */
 const ASKED_MS = 15 * 60_000;
 
-const latest = (times: ReadonlyArray<string | null>) =>
-  times.reduce((left, right) => {
-    if (left === null) return right;
-    return right !== null && Date.parse(right) > Date.parse(left) ? right : left;
-  }, null);
-
 function viewGoal(
   goal: Goal,
   own: ThreadTask | null,
@@ -82,10 +84,10 @@ function viewGoal(
   nowMs: number,
 ): GoalView {
   const session = own?.reasonSession ?? agent;
-  const base = { goal, session, priority: own?.priority ?? kept?.priority ?? null, doneAt: null };
-  if (goal.doneAt !== null) return { ...base, status: "done", doneAt: goal.doneAt };
+  const base = { goal, session, priority: own?.priority ?? kept?.priority ?? null };
+  if (goal.doneAt !== null) return { ...base, status: "done" };
   if (session !== null && isMerged(session) && !RUNNING.has(session.state)) {
-    return { ...base, status: "done", doneAt: activityAt(session.thread) };
+    return { ...base, status: "done" };
   }
   if (own !== null) {
     switch (own.group) {
@@ -96,7 +98,7 @@ function viewGoal(
         return { ...base, status: "held" };
       case "done":
       case "away":
-        return { ...base, status: "done", doneAt: own.at };
+        return { ...base, status: "done" };
       default:
         return {
           ...base,
@@ -156,8 +158,7 @@ export function buildWork(input: Input): Work {
   };
 }
 
-const isPutAway = ({ place, project }: ProjectView) =>
-  place === "snoozed" || (place !== "open" && project.closedAt !== null);
+const isPutAway = ({ place }: ProjectView) => place === "snoozed" || place === "away";
 
 /** The tasks of a project that sleeps or is closed keep quiet, but their chats still know it. */
 function withoutProjects(list: WorkList, hidden: ReadonlySet<string>): WorkList {
@@ -227,36 +228,53 @@ function viewProject(
     .map((entry): CameIn => ({ ...entry, isNew: newIds.has(entry.id) }))
     .toSorted((left, right) => Date.parse(right.item.at) - Date.parse(left.item.at));
 
-  const openGoals = goalViews.filter(({ status }) => status !== "done");
-  const isWorking =
-    tasks.some((task) => task.group === "running") ||
-    openGoals.some(({ status }) => status === "working" || status === "asked");
-  const mark = tasks.some((task) => task.group === "needsYou")
-    ? "needsYou"
-    : isWorking
-      ? "working"
-      : null;
+  const status = projectStatus(goalViews, main, tasks);
   return {
     project,
-    place: placeProject(project, goalViews, cameIn, mark, input),
+    place: placeProject(project, cameIn, status, input.nowMs),
     priority:
       project.priority === null
-        ? mostUrgent(openGoals.map(({ priority }) => priority))
+        ? mostUrgent(goalViews.flatMap((goal) => (goal.status === "done" ? [] : [goal.priority])))
         : project.priority.level,
     main,
     goals: goalViews,
     others: agents.filter((agent) => !goalAgents.has(agent.key)),
     cameIn,
-    mark,
+    status,
   };
+}
+
+function projectStatus(
+  goals: ReadonlyArray<GoalView>,
+  main: ThreadTask | null,
+  tasks: ReadonlyArray<WorkTask>,
+): ProjectStatus {
+  const has = (status: GoalStatus) => goals.some((goal) => goal.status === status);
+  if (tasks.some((task) => task.group === "needsYou")) return "needsYou";
+  if (has("asked")) return "working";
+  if (has("working") || tasks.some((task) => task.group === "running")) {
+    const busy = tasks
+      .flatMap((task) => (task.kind === "thread" ? [...task.chats, ...task.sideSessions] : []))
+      .filter((session) => RUNNING.has(session.state));
+    return busy.every(({ state }) => state === "offline") ? "offline" : "working";
+  }
+  // Without goals, the project is as done as its only chat.
+  const isDone =
+    goals.length === 0
+      ? main !== null && main.chats.every(isSettled)
+      : goals.every((goal) => goal.status === "done");
+  if (isDone) return "done";
+  if (has("finished")) return "yourTurn";
+  if (main?.group === "held" || main?.group === "backlog") return "held";
+  const isStarted = main !== null && main.reason !== "unstarted";
+  return isStarted || has("done") ? "yourTurn" : has("held") ? "held" : "unstarted";
 }
 
 function placeProject(
   { snoozed, closedAt }: Project,
-  goals: ReadonlyArray<GoalView>,
   cameIn: ReadonlyArray<CameIn>,
-  mark: ProjectView["mark"],
-  { nowMs, dayStartMs }: Input,
+  status: ProjectStatus,
+  nowMs: number,
 ): ProjectView["place"] {
   const newSince = (at: string, isEnough: (item: IncomingItem) => boolean = () => true) =>
     cameIn.some(
@@ -271,14 +289,17 @@ function placeProject(
         : nowMs < Date.parse(snoozed.until) && !newSince(snoozed.at, (item) => item.urgent);
     if (sleeps) return "snoozed";
   }
-  const isFinished = goals.length > 0 && goals.every(({ status }) => status === "done");
-  const doneAt = latest(goals.map((goal) => goal.doneAt));
-  if (!isFinished || mark !== null || doneAt === null) return "open";
-  return Date.parse(doneAt) >= dayStartMs ? "finished" : "away";
+  return status === "done" ? "finished" : "open";
 }
 
 export const doneCount = (goals: ReadonlyArray<GoalView>) =>
   goals.filter(({ status }) => status === "done").length;
+
+/** How many agents and side chats of a project work right now. Its main chat does not count. */
+export const workingCount = ({ goals, others }: ProjectView) =>
+  [...goals.map(({ session }) => session), ...others].filter(
+    (session) => session !== null && RUNNING.has(session.state) && session.state !== "offline",
+  ).length;
 
 /** The project a chat belongs to, for the way back to its page. */
 export function projectOfChat(work: Work, key: string): ProjectView | null {

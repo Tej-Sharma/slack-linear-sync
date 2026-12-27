@@ -3,7 +3,7 @@ import { CheckIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { Spinner } from "../ui/spinner";
-import type { GoalStatus, ProjectView } from "./projects";
+import type { GoalStatus, ProjectStatus } from "./projects";
 import type { Priority } from "./taskPage";
 import type { AgentStatus } from "./work.logic";
 import { PRIORITY_LABEL } from "./workCopy";
@@ -45,6 +45,16 @@ const GOAL_MARKS: Readonly<Record<GoalStatus, typeof OPEN>> = {
   held: OPEN,
 };
 
+const PROJECT_MARKS: Readonly<Record<ProjectStatus, typeof OPEN | null>> = {
+  needsYou: NEEDS_YOU,
+  yourTurn: NEEDS_YOU,
+  working: WORKING,
+  done: DONE,
+  unstarted: null,
+  offline: null,
+  held: null,
+};
+
 const box = "grid size-4 shrink-0 place-items-center";
 
 /** Where one agent stands. The words are always next to it. */
@@ -64,9 +74,19 @@ export function GoalMark({ status }: { readonly status: GoalStatus }) {
   );
 }
 
-/** The one mark at the end of a row in the list. `label` is what it says, for a screen reader. */
+/** The end of a project's row. A project where nothing happens has no mark, only its words. */
+export function ProjectStatusMark({ status }: { readonly status: ProjectStatus }) {
+  const mark = PROJECT_MARKS[status];
+  return mark === null ? null : (
+    <span aria-hidden className={box}>
+      {mark}
+    </span>
+  );
+}
+
+/** The one mark at the end of a small task's row. `label` is what it says, for a screen reader. */
 export function RowMark(props: {
-  readonly mark: ProjectView["mark"] | "done";
+  readonly mark: "working" | "done" | null;
   readonly label: string;
 }) {
   if (props.mark === null) return null;

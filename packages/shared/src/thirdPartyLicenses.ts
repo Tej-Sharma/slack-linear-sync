@@ -1,8 +1,6 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { foldSearchText } from "./path.ts";
-
 export interface ThirdPartyLicenseEntry {
   readonly bundles: ReadonlyArray<string>;
   readonly kind: "custom" | "package";
@@ -94,22 +92,23 @@ export function filterThirdPartyLicenseEntries(
   query: string,
   resolve: M = mSource,
 ): ReadonlyArray<ThirdPartyLicenseEntry> {
-  const terms = foldSearchText(query.trim())
+  const terms = query
+    .trim()
+    .toLowerCase()
     .split(/\s+/)
     .filter((term) => term.length > 0);
   if (terms.length === 0) return entries;
   return entries.filter((entry) => {
-    const searchable = foldSearchText(
-      [
-        entry.name,
-        entry.version,
-        entry.license,
-        ...entry.bundles,
-        formatLicenseBundles(entry.bundles, resolve),
-      ]
-        .filter((value): value is string => value !== null)
-        .join(" "),
-    );
+    const searchable = [
+      entry.name,
+      entry.version,
+      entry.license,
+      ...entry.bundles,
+      formatLicenseBundles(entry.bundles, resolve),
+    ]
+      .filter((value): value is string => value !== null)
+      .join(" ")
+      .toLowerCase();
     return terms.every((term) => searchable.includes(term));
   });
 }

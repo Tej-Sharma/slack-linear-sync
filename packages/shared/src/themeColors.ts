@@ -1,4 +1,4 @@
-import * as Function from "effect/Function";
+import { pipe } from "effect/Function";
 import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 import "culori/css";
@@ -332,7 +332,7 @@ function standardStatusColors(canvas: ThemeRgbColor): {
   const surfaceOf = (value: string) =>
     mixThemeRgbColors(canvas, parseThemeRgbColor(value, canvas), surfaceMix);
   const readableOn = (foreground: string, surface: ThemeRgbColor) =>
-    Function.pipe(
+    pipe(
       parseThemeRgbColor(foreground, canvas),
       themeRgbToOklch,
       (color) =>
