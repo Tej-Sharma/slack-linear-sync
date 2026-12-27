@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
@@ -54,9 +54,7 @@ export function ThreadChipHoverCard(props: {
     <ThreadHoverCard
       title={props.title}
       footer={
-        supportsMultiplePullRequests &&
-        shell &&
-        shell.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
+        supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
           <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
             <ThreadPullRequestsMiniList
               environmentId={shell.environmentId}

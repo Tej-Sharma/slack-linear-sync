@@ -1,10 +1,16 @@
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type MilestoneEvent, MilestoneId } from "@t3tools/contracts/milestones";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  EnvironmentId,
+  type MilestoneEvent,
+  MilestoneId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64 from "effect/encoding/Base64";
@@ -15,12 +21,14 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as HttpBody from "effect/http/HttpBody";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
-import type * as HttpServerRequest from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import {
+  HttpBody,
+  HttpClient,
+  HttpRouter,
+  HttpServer,
+  type HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

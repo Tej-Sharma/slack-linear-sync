@@ -7,7 +7,7 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
-import { projectOfChat } from "./projects";
+import { projectOfThread } from "./projects";
 import { useWork } from "./useWork";
 import { useProjects } from "./workStore";
 
@@ -21,11 +21,8 @@ function Crumb({ chatKey, threadId }: { readonly chatKey: string; readonly threa
   const gt = useGT();
   const navigate = useNavigate();
   const work = useWork();
-  const view =
-    projectOfChat(work, chatKey) ??
-    // The main chat before its first message is sent.
-    work.projects.find(({ project }) => project.main?.threadId === threadId);
-  if (view === undefined) return null;
+  const view = projectOfThread(work, chatKey, threadId);
+  if (view === null) return null;
   const { id, name } = view.project;
   return (
     <>

@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
 import {
@@ -8,6 +9,7 @@ import {
   goalPageId,
   isMerged,
   isSettled,
+  plainWords,
   projectLookup,
   projectOfItem,
   projectPageId,
@@ -312,6 +314,58 @@ export function projectOfChat(work: Work, key: string): ProjectView | null {
   );
 }
 
+export function projectOfThread(work: Work, chatKey: string, threadId: string): ProjectView | null {
+  return (
+    projectOfChat(work, chatKey) ??
+    // The main chat before its first message is sent.
+    work.projects.find(({ project }) => project.main?.threadId === threadId) ??
+    null
+  );
+}
+
+export function goalNamed(view: ProjectView, title: string): GoalView | null {
+  const words = plainWords(title);
+  return view.goals.find(({ goal }) => plainWords(goal.text) === words) ?? null;
+}
+
+export function agentTitle(text: string): string {
+  for (const line of text.split("\n")) {
+    const words = line
+      .trim()
+      .replace(/^(?:>\s*|(?:#+|[-+*•]|\d+[.)]|\[[ xX]\])\s+)+/u, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+      .replace(/\*\*|`/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    if (!/[\p{L}\p{N}]/u.test(words)) continue;
+    const sentence = words
+      .split(/(?<=[.!?:])(?: |$)|(?<=[。！？])/u, 1)[0]!
+      .replace(/[.:。]$/u, "");
+    const chars = Array.from(sentence);
+    if (chars.length <= 60) return sentence;
+    const end = chars[60] === " " ? 60 : chars.lastIndexOf(" ", 59);
+    return chars.slice(0, end > 0 ? end : 60).join("");
+  }
+  return "";
+}
+
+export interface Passage {
+  readonly text: string;
+  readonly from: ScopedThreadRef;
+}
+
+export function passageForAgent({ text, from }: Passage, main: ScopedThreadRef | null): string {
+  const source =
+    main?.threadId === from.threadId && main.environmentId === from.environmentId
+      ? "this chat"
+      : `threadId ${from.threadId}, environmentId ${from.environmentId}`;
+  return [
+    `Give the agent this passage from ${source}. It cannot see our conversation.`,
+    QUOTED,
+    asQuote(text),
+  ].join("\n");
+}
+
 /** The file in the "No project" folder that tells the main chat about the rest of its project. */
 export const noteFile = (projectId: string) => `.work-project-${projectId.slice(0, 8)}.md`;
 
@@ -390,6 +444,7 @@ export function mainBrief(
   goals: ReadonlyArray<string>,
   notePath: string | null,
   first: string | null = null,
+  passage?: string,
 ): string {
   return [
     `This is the main chat of my project "${asPlainWords(project.name)}".`,
@@ -409,16 +464,18 @@ export function mainBrief(
     first === null
       ? "Start by reading the note. Then tell me what you would do first, and change nothing yet."
       : `Start by reading the note. Then start an agent for this goal: ${asPlainWords(first)}`,
+    ...(passage === undefined ? [] : [passage]),
   ].join("\n\n");
 }
 
 /** Asks a main chat that runs already to start an agent for one goal. */
-export const startRequest = (goal: string, notePath: string | null) =>
+export const startRequest = (goal: string, notePath: string | null, passage?: string) =>
   [
     `Start an agent for this goal now: ${asPlainWords(goal)}`,
     `Use delegate_task and give it exactly these words as title.${
       notePath === null ? "" : ` What came in about it is in ${notePath}`
     }`,
+    ...(passage === undefined ? [] : [passage]),
   ].join("\n\n");
 
 /** Turns a small chat into the main chat of a new project. */

@@ -10,7 +10,7 @@ import {
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";

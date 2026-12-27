@@ -5,14 +5,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -30,9 +29,12 @@ import { apartId, keptItem, type Goal, type Placed, type Project } from "./proje
 import {
   buildWork,
   doneCount,
+  goalNamed,
   growRequest,
   mainBrief,
+  passageForAgent,
   startRequest,
+  type Passage,
   workingCount,
   type ProjectView,
   type Work,
@@ -321,15 +323,15 @@ export function useWorkActions() {
     navigate({ to: "/work", search: { newProject: task?.key ?? true } });
 
   /** Puts `text` in the message box of a chat that exists. The user presses send. */
-  const prefill = (session: WorkSession, text: string) => {
-    const ref = refOf(session);
+  const prefill = (ref: ComposerThreadTarget, text: string) => {
     const { getComposerDraft, setPrompt } = useComposerDraftStore.getState();
-    const typed = getComposerDraft(ref)?.prompt.trim() ?? "";
+    const prompt = getComposerDraft(ref)?.prompt ?? "";
+    const typed = typeof ref === "string" ? prompt : prompt.trim();
     if (!typed.includes(text)) setPrompt(ref, typed === "" ? text : `${typed}\n\n${text}`);
   };
 
   /** Opens the main chat, or a new one with the project in it. `first` is a goal to start with. */
-  const openMain = async (view: ProjectView, first: string | null = null) => {
+  const openMain = async (view: ProjectView, first: string | null = null, passage?: Passage) => {
     if (view.main !== null) return openSession(view.main.main);
     const { project, goals } = view;
     const texts = goals.filter(({ status }) => status !== "done").map(({ goal }) => goal.text);
@@ -338,16 +340,34 @@ export function useWorkActions() {
       defaultProjectRef === null ? null : notePath(defaultProjectRef.environmentId, project.id);
     if (defaultProjectRef !== null) void writeNote(defaultProjectRef.environmentId, view);
     const known = project.main;
+    if (passage && first !== null && known?.draftId != null) {
+      const id = DraftId.make(known.draftId);
+      const session = useComposerDraftStore.getState().getDraftSession(id);
+      if (session) {
+        prefill(
+          id,
+          startRequest(
+            first,
+            notePath(session.environmentId, project.id),
+            passageForAgent(passage, session),
+          ),
+        );
+      }
+    }
     const draft = await openDraft(
       known?.draftId == null ? null : { draftId: known.draftId, threadId: known.threadId },
-      mainBrief(project, all, path, first),
+      mainBrief(project, all, path, first, passage && passageForAgent(passage, null)),
     );
     if (draft !== null) updateProject(project.id, () => ({ main: draft }));
   };
 
   /** Asks the main chat to start an agent for a goal. T3 then tells it when that agent is done. */
-  const startGoal = async (view: ProjectView, goal: Pick<Goal, "id" | "text">) => {
-    if (view.main === null) return openMain(view, goal.text);
+  const startGoal = async (
+    view: ProjectView,
+    goal: Pick<Goal, "id" | "text">,
+    passage?: Passage,
+  ) => {
+    if (view.main === null) return openMain(view, goal.text, passage);
     const { thread } = view.main.main;
     const result = await startTurn({
       environmentId: thread.environmentId,
@@ -356,7 +376,11 @@ export function useWorkActions() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: startRequest(goal.text, notePath(thread.environmentId, view.project.id)),
+          text: startRequest(
+            goal.text,
+            notePath(thread.environmentId, view.project.id),
+            passage && passageForAgent(passage, refOf(view.main.main)),
+          ),
           attachments: [],
         },
         runtimeMode: thread.runtimeMode,
@@ -430,7 +454,7 @@ export function useWorkActions() {
     );
     if (chat !== undefined) {
       const path = notePath(chat.main.thread.environmentId, id);
-      prefill(chat.main, growRequest(project, texts, path));
+      prefill(refOf(chat.main), growRequest(project, texts, path));
     }
     await openProject(id);
   };
@@ -444,6 +468,17 @@ export function useWorkActions() {
     openProject,
     openMain,
     startGoal,
+    startAgentFrom: async (
+      view: ProjectView,
+      input: { readonly title: string; readonly passage: Passage },
+    ): Promise<void> => {
+      const text = input.title.trim();
+      if (!text) return;
+      const existing = goalNamed(view, text);
+      if (existing !== null && existing.status !== "open") return;
+      const goal = existing?.goal ?? addGoals(view.project.id, [{ text }])[0]!;
+      await startGoal(view, goal, input.passage);
+    },
     addToProject,
     createProject,
     /** Opens T3's own chat view for a task that has a chat, and its details for any other. */

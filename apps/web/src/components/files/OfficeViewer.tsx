@@ -61,7 +61,6 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   const gt = useGT();
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
-  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const locale = useFormattingLocale();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -126,7 +125,6 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
-      if (result.type !== "error") handleLoad();
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);

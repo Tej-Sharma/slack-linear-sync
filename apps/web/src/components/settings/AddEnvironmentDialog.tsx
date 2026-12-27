@@ -4,7 +4,10 @@ import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-re
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import {
+  type DesktopDiscoveredSshHost,
+  type DesktopSshEnvironmentTarget,
+} from "@t3tools/contracts";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
@@ -435,7 +438,6 @@ export function AddEnvironmentDialog({
             <T>Host</T>
           </span>
           <Input
-            dir="ltr"
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
             placeholder="backend.example.com"

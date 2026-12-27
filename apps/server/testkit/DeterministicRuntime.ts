@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
-import * as TestClock from "effect/testing/TestClock";
+import { TestClock } from "effect/testing";
 
 export function provideDeterministicTestRuntime<A, E, R>(
   effect: Effect.Effect<A, E, R>,

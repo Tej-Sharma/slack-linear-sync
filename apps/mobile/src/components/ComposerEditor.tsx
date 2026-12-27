@@ -1,17 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
-import {
-  pastedSecretReferenceFiles,
-  secretRequestPrivacyNote,
-} from "@t3tools/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
@@ -155,7 +150,6 @@ export function ComposerEditor({
           draftKey,
           { ...result, context: { ...result.context, records } },
           insertion,
-          operation.addition,
         )
       ) {
         Dialog.alert(
@@ -228,10 +222,6 @@ export function ComposerEditor({
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
     : undefined;
-  const selectedSkillPath =
-    selectedSkill?.path && providerSkillHasFile({ path: selectedSkill.path })
-      ? selectedSkill.path
-      : undefined;
   const record = draft.context?.records.find(
     (entry) => entry.contextId === selectedReference?.contextId,
   );
@@ -306,11 +296,6 @@ export function ComposerEditor({
             onOpenMention(path);
             return;
           }
-          const [secret] = pastedSecretReferenceFiles(selection.source);
-          if (secret) {
-            Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
-            return;
-          }
           const model = enrichedModelReference(selection.source, models);
           if (model) {
             Dialog.alert(model.label, enrichedModelDetails(model));
@@ -375,11 +360,11 @@ export function ComposerEditor({
               : undefined)
           }
           {...(selectedSkill?.description ? { skillDescription: selectedSkill.description } : {})}
-          {...(selectedSkillPath && onOpenMention
+          {...(selectedSkill?.path && onOpenMention
             ? {
                 onOpenSkill: () => {
                   setOpened(null);
-                  onOpenMention(selectedSkillPath);
+                  onOpenMention(selectedSkill.path!);
                 },
               }
             : {})}

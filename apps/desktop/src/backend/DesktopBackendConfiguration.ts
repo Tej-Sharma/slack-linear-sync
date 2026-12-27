@@ -19,10 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import { msg } from "gt-i18n";
 
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
@@ -31,7 +29,6 @@ import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
-import { m } from "../i18n/messages.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -97,7 +94,6 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "T3CODE_TELEMETRY_ENABLED",
-  "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
   "T3CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
@@ -136,14 +132,6 @@ const nodeBinDirOf = (nodePath: string): string => {
 
 const backendChildEnvPatch = (): Record<string, string | undefined> =>
   Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined]));
-
-// Windows can add its Detectors* layers to the app's own process. Inherited by an agent's commands,
-// they make headless Edge relaunch itself under another PID. Other layers are the user's choice.
-const withoutWindowsDetectorLayers = (compatLayer: string | undefined): string | undefined =>
-  compatLayer
-    ?.split(" ")
-    .filter((layer) => !/^Detectors/i.test(layer))
-    .join(" ") || undefined;
 
 const getWslEnvEntryName = (entry: string): string => {
   const slashIndex = entry.indexOf("/");
@@ -388,10 +376,10 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     allowBuild: input.allowBuild,
     nodeEngineRange: serverPackageJson.engines.node,
   };
-  const failedNodePty = (result: FailedNodePtyResult, timeoutPrefix: string) =>
+  const failedNodePty = (result: FailedNodePtyResult) =>
     ({
       _tag: "Failed",
-      reason: `${timeoutPrefix}WSL node-pty unavailable: ${result.reason}`,
+      reason: `WSL node-pty unavailable: ${result.reason}`,
       fatal: result.fatal,
       ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
     }) as const;
@@ -412,24 +400,22 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         fatal: true,
       } as const;
     }
-    const mountedAppRoot = yield* wslEnv
-      .windowsToWslPath(runningDistro, serverTree.root)
-      .pipe(Effect.result);
-    if (Result.isSuccess(mountedAppRoot) && Option.isSome(mountedAppRoot.success)) {
-      return { ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.success.value } as const;
-    }
-    const reason = Result.isFailure(mountedAppRoot)
-      ? m(msg("wslpath timed out waiting for WSL to respond."))
-      : `wslpath conversion failed for ${serverTree.root}`;
-    return { ok: false, reason, fatal: false } as const;
+    const mountedAppRoot = yield* wslEnv.windowsToWslPath(runningDistro, serverTree.root);
+    return Option.isNone(mountedAppRoot)
+      ? ({
+          ok: false,
+          reason: `wslpath conversion failed for ${serverTree.root}`,
+          fatal: false,
+        } as const)
+      : ({ ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.value } as const);
   });
 
-  let stagedFailure: DesktopWslEnvironment.WslRuntimeFailure | undefined;
-  const failedStaged = (failure: DesktopWslEnvironment.WslRuntimeFailure) =>
+  let stagedFailure: { readonly reason: string } | undefined;
+  const failedStaged = (failure: { readonly reason: string }) =>
     ({
       _tag: "Failed",
       reason: `WSL runtime unavailable: ${failure.reason}`,
-      fatal: !failure.timedOut,
+      fatal: true,
     }) as const;
 
   if (input.runtimeArchive !== null) {
@@ -454,7 +440,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
           runtimeId: input.runtimeArchive.runtimeId,
         } as const;
       }
-      stagedFailure = runtime;
+      stagedFailure = { reason: runtime.reason };
       yield* Effect.logWarning(
         "Could not stage the WSL runtime; launching from the mounted server tree instead.",
         { reason: runtime.reason },
@@ -464,16 +450,15 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         "The staged WSL runtime probe failed; retrying from the mounted server tree.",
         { reason: stagedProbe.reason },
       );
-      stagedFailure = stagedProbe;
+      stagedFailure = { reason: stagedProbe.reason };
     }
   }
 
-  const timeoutPrefix = stagedFailure?.timedOut ? `${stagedFailure.reason}\n` : "";
   const mounted = yield* resolveMountedAppRoot;
   if (!mounted.ok) {
     return stagedFailure && mounted.fatal
       ? failedStaged(stagedFailure)
-      : ({ _tag: "Failed", reason: timeoutPrefix + mounted.reason, fatal: mounted.fatal } as const);
+      : ({ _tag: "Failed", reason: mounted.reason, fatal: mounted.fatal } as const);
   }
 
   const nodePtyResult = yield* wslEnv.ensureNodePty(
@@ -485,7 +470,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     // Only substitute a staged failure for a fatal mounted failure; transient /mnt failures must remain retryable.
     return stagedFailure && nodePtyResult.fatal
       ? failedStaged(stagedFailure)
-      : failedNodePty(nodePtyResult, timeoutPrefix);
+      : failedNodePty(nodePtyResult);
   }
 
   return {
@@ -546,7 +531,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
-    const hostEnv = yield* HostProcess.Environment;
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -584,7 +568,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
-        __COMPAT_LAYER: withoutWindowsDetectorLayers(hostEnv.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
@@ -784,10 +767,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--cd",
       "~",
       "--exec",
-      // Older wsl.exe builds set SHELL to the exec'd program (env); unset it so the server reads the account's shell.
       "env",
-      "-u",
-      "SHELL",
       `PATH=${launchPath}`,
       ...(preflight.t3Home === null ? [] : [`T3CODE_HOME=${preflight.t3Home}`]),
       ...command,

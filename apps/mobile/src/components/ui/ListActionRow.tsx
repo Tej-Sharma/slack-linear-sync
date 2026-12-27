@@ -18,7 +18,7 @@ export function ListActionRow(
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      accessibilityHint={props.problem ?? props.description}
+      accessibilityHint={props.description}
       accessibilityState={{ disabled, busy: Boolean(props.loading) }}
       disabled={disabled}
       onPress={props.onPress}

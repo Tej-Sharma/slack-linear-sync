@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  ProjectId,
+  SourceControlProviderKind,
+  type PullRequestListEntry,
+} from "@t3tools/contracts";
 
 import {
   DEFAULT_PR_LIST_CONTROLS,

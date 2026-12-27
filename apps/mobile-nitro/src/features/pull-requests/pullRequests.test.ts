@@ -3,14 +3,15 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
 } from "@t3tools/client-runtime/pull-request-list";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestActivity,
-  PullRequestComment,
-  PullRequestListEntry,
-  PullRequestListResult,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  EnvironmentId,
+  ProjectId,
+  type PullRequestActivity,
+  type PullRequestComment,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
 
 import {
@@ -27,8 +28,11 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
-import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
-import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
+import {
+  canPerformPullRequestAction,
+  pullRequestReviewSummary,
+  resolveMergeMethod,
+} from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -301,7 +305,7 @@ describe("pullRequestReviewSummary", () => {
   });
 });
 
-type ActionDetail = PullRequestActionSubject;
+type ActionDetail = Parameters<typeof canPerformPullRequestAction>[0];
 
 function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   return {
@@ -319,7 +323,19 @@ function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   };
 }
 
-describe("pull request merge method", () => {
+describe("pull request actions", () => {
+  it("offers state actions only where they apply", () => {
+    const open = actionDetail();
+    expect(canPerformPullRequestAction(open, "merge")).toBe(true);
+    expect(canPerformPullRequestAction(open, "draft")).toBe(true);
+    expect(canPerformPullRequestAction(open, "ready")).toBe(false);
+    expect(canPerformPullRequestAction(actionDetail({ isDraft: true }), "merge")).toBe(false);
+    expect(
+      canPerformPullRequestAction(actionDetail({ mergeability: "conflicting" }), "merge"),
+    ).toBe(false);
+    expect(canPerformPullRequestAction(actionDetail({ state: "merged" }), "close")).toBe(false);
+  });
+
   it("resolves merge method from selection, project default, saved preference, then allowed fallback", () => {
     const detail = actionDetail();
     expect(resolveMergeMethod(detail, "rebase", "merge", "merge")).toBe("rebase");

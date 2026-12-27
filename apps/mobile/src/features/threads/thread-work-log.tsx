@@ -10,11 +10,7 @@ import {
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
-import {
-  CommandOutputNotice,
-  ThreadCommandOutput,
-  useCommandOutputStreaming,
-} from "./thread-command-output";
+import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
   getQuestionAnswerHistory,
   userInputRequestQuestions,
@@ -48,20 +44,19 @@ import {
   View,
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import type { AssetImageDimensions } from "@t3tools/contracts/assets";
 import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type RunId,
+  type ScopedThreadRef,
+  type ServerSettings,
   type ThreadId,
   type TurnItemId,
   MessageId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
-import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+  type ToolActivityIcon,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -111,10 +106,10 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
-  workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
@@ -486,47 +481,12 @@ export function collapsedWorkLogHeight(
   if (activities[0]?.projectedItem.item.type === "subagent") {
     return bottomMargin + WORK_ROW_HEIGHT;
   }
-  return bottomMargin + workLogRowsHeight(activities);
-}
-
-function workGroupContentHeight(
-  activities: ReadonlyArray<ThreadFeedActivity>,
-  expandedRows: Readonly<Record<string, boolean>>,
-  expandedRowHeights: ReadonlyMap<string, number>,
-  rowHeight: number,
-): number {
-  return activities.reduce(
-    (total, row) =>
-      total + ((expandedRows[row.id] ? expandedRowHeights.get(row.id) : undefined) ?? rowHeight),
-    Math.max(0, activities.length - 1) * WORK_ROW_GAP,
-  );
-}
-
-/** The first height of a group forming around an open command; undefined once the group is measured. */
-export function joinedWorkGroupHeight(
-  activities: ReadonlyArray<ThreadFeedActivity>,
-  expandedRows: Readonly<Record<string, boolean>>,
-  expandedRowHeights: ReadonlyMap<string, number>,
-  rowHeight: number,
-  continues = false,
-): number | undefined {
-  if (!activities.some((row) => expandedRows[row.id] && expandedRowHeights.has(row.id))) {
-    return undefined;
-  }
+  const height = workLogRowsHeight(activities);
   return (
-    Math.min(
-      workGroupContentHeight(activities, expandedRows, expandedRowHeights, rowHeight),
-      WORK_GROUP_MAX_HEIGHT,
-    ) + (continues ? 0 : WORK_LOG_BOTTOM_MARGIN)
+    bottomMargin +
+    (activities[0]?.groupedToolDetail ? Math.min(height, WORK_GROUP_MAX_HEIGHT) : height)
   );
 }
-
-export type ViewedImageRenderer = (
-  path: string,
-  storedSize: AssetImageDimensions | undefined,
-  /** Defaults to the feed's content width, which an expanded row spans. */
-  availableWidth?: number,
-) => ReactNode;
 
 export type RenderReasoning = (
   text: string,
@@ -534,7 +494,6 @@ export type RenderReasoning = (
 ) => ReactNode;
 
 interface ThreadWorkLogProps {
-  readonly onGroupResize: (key: string, height: number) => void;
   readonly continuesWorkLog?: boolean | undefined;
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly anchorKey: string;
@@ -545,14 +504,13 @@ interface ThreadWorkLogProps {
   readonly expandedRows: Readonly<Record<string, boolean>>;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
-  readonly expandedRowHeights: Map<string, number>;
   readonly iconSubtleColor: ColorValue;
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
   readonly onCopyRow: (request: WorkRowCopyRequest) => void;
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
-  readonly renderImage: ViewedImageRenderer;
+  readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: RenderReasoning;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
@@ -631,32 +589,16 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     <WorkLogBlock continues={props.continuesWorkLog}>
       {props.activities[0]?.groupedToolDetail ? (
         <ThreadWorkGroupList
-          onResize={(height) =>
-            props.onGroupResize(
-              props.anchorKey,
-              height + (props.continuesWorkLog ? 0 : WORK_LOG_BOTTOM_MARGIN),
-            )
-          }
           activities={props.activities}
           edgeFadeColor={props.edgeFadeColor}
           expandedRows={props.expandedRows}
           groupId={props.anchorKey}
           rowSizing={props.rowSizing}
           scrollPositions={props.scrollPositions}
-          expandedRowHeights={props.expandedRowHeights}
           renderRow={renderRow}
         />
       ) : (
-        <WorkLogRows
-          onLayout={({ nativeEvent: { layout } }) => {
-            const [row] = props.activities;
-            if (row?.groupStandIn && props.expandedRows[row.id]) {
-              props.expandedRowHeights.set(row.id, layout.height);
-            }
-          }}
-        >
-          {props.activities.map(renderRow)}
-        </WorkLogRows>
+        <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
     </WorkLogBlock>
   );
@@ -769,59 +711,18 @@ const WORK_GROUP_MAINTAIN_SCROLL_AT_END = {
   on: { dataAppend: true },
 } as const;
 
-// Clip new output to the allocated space until the list moves the rows below it.
-function WorkGroupRow(props: {
-  readonly expanded: boolean;
-  readonly initialHeight: number | undefined;
-  readonly onGrow: (size: { width: number; height: number }) => void;
-  readonly children: ReactNode;
-}) {
-  const [height, setHeight] = useState(props.initialHeight);
-  const clip = props.expanded && height !== undefined;
-  return (
-    <View style={clip ? { height, overflow: "hidden" } : undefined}>
-      <View
-        className={clip ? "absolute inset-x-0 top-0" : undefined}
-        onLayout={({ nativeEvent: { layout } }) => {
-          if (clip && layout.height > height) props.onGrow(layout);
-          setHeight(layout.height);
-        }}
-      >
-        {props.children}
-      </View>
-    </View>
-  );
-}
-
 function ThreadWorkGroupList(props: {
-  readonly onResize: (height: number) => void;
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly edgeFadeColor: string;
   readonly expandedRows: Readonly<Record<string, boolean>>;
   readonly groupId: string;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
-  readonly expandedRowHeights: Map<string, number>;
   readonly renderRow: (row: ThreadFeedActivity) => ReactNode;
 }) {
-  // A command opened on its own keeps its height when a second one turns it into a group.
-  const [initialHeights] = useState(
-    () =>
-      new Map(
-        props.activities.flatMap((row, index) => {
-          const height = props.expandedRows[row.id]
-            ? props.expandedRowHeights.get(row.id)
-            : undefined;
-          return height === undefined
-            ? []
-            : [
-                [
-                  row.id,
-                  height + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0),
-                ] as const,
-              ];
-        }),
-      ),
+  const estimatedRowsHeight = workLogRowsHeight(
+    props.activities,
+    props.rowSizing.estimatedRowHeight,
   );
   const savedPosition = props.scrollPositions.get(props.groupId);
   const initialPosition = props.activities.some((row) => row.id === savedPosition?.rowId)
@@ -837,17 +738,7 @@ function ThreadWorkGroupList(props: {
     listRef.current?.clearCaches({ mode: "sizes" });
   }, [props.rowSizing.textSizeKey]);
   const loadedRef = useRef(false);
-  // The list paints before effects run, so it needs the known heights in its first render. It
-  // ignores measurements of fixed rows, so they go back to being measured once it is ready.
-  const [heightsFixed, setHeightsFixed] = useState(initialHeights.size > 0);
-  const [contentHeight, setContentHeight] = useState(() =>
-    workGroupContentHeight(
-      props.activities,
-      props.expandedRows,
-      props.expandedRowHeights,
-      props.rowSizing.estimatedRowHeight,
-    ),
-  );
+  const [contentHeight, setContentHeight] = useState(estimatedRowsHeight);
   const height = Math.min(contentHeight, WORK_GROUP_MAX_HEIGHT);
   const scrollOffset = useSharedValue(initialPosition?.scrollOffset ?? 0);
   const sharedValues = { scrollOffset };
@@ -875,29 +766,14 @@ function ThreadWorkGroupList(props: {
   };
   const handleMetricsChange = () => {
     const metrics = listRef.current?.getState();
-    // Before its first layout the list reports no content; collapsing to that would move the feed.
-    if (!metrics || metrics.contentLength <= 0) return;
-    const nextHeight = metrics.contentLength;
-    const nextViewport = Math.min(nextHeight, WORK_GROUP_MAX_HEIGHT);
-    if (nextViewport > height) props.onResize(nextViewport);
-    setContentHeight(nextHeight);
+    if (!metrics) return;
+    setContentHeight(Math.max(1, metrics.contentLength));
     rememberPosition(metrics.scroll);
   };
   const handleReady = () => {
     loadedRef.current = true;
-    setHeightsFixed(false);
-    // Only the join can use these; the output may have another height when the group mounts again.
-    for (const row of props.activities) props.expandedRowHeights.delete(row.id);
     handleMetricsChange();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list these rows are measured now, or it drops their heights on the next change
-  useLayoutEffect(() => {
-    if (heightsFixed) return;
-    for (const [id, height] of initialHeights) {
-      const known = listRef.current?.getState().sizes.get(id) ?? height;
-      listRef.current?.setItemSize(id, { width: 0, height: known });
-    }
-  }, [heightsFixed, initialHeights]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to LegendList's totalSize state to report content height in the same commit
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
@@ -914,20 +790,12 @@ function ThreadWorkGroupList(props: {
   }, [handleMetricsChange]);
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
     props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
-      ? heightsFixed
-        ? initialHeights.get(row.id)
-        : undefined
+      ? undefined
       : props.rowSizing.fixedRowHeight + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0);
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
-    <WorkGroupRow
-      expanded={!!props.expandedRows[item.id]}
-      initialHeight={heightsFixed ? initialHeights.get(item.id) : undefined}
-      onGrow={(size) => listRef.current?.setItemSize(item.id, size)}
-    >
-      <View className={index < props.activities.length - 1 ? "pb-px" : undefined}>
-        {props.renderRow(item)}
-      </View>
-    </WorkGroupRow>
+    <View className={index < props.activities.length - 1 ? "pb-px" : undefined}>
+      {props.renderRow(item)}
+    </View>
   );
 
   return (
@@ -939,12 +807,6 @@ function ThreadWorkGroupList(props: {
         dataKey={props.groupId}
         keyExtractor={workLogRowKey}
         estimatedItemSize={props.rowSizing.estimatedRowHeight + WORK_ROW_GAP}
-        estimatedListSize={{ height, width: 0 }}
-        showImmediately={
-          initialScrollIndex === undefined &&
-          props.rowSizing.fixedRowHeight !== undefined &&
-          !props.activities.some((row) => props.expandedRows[row.id] && !initialHeights.has(row.id))
-        }
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
         recycleItems={false}
@@ -1165,8 +1027,6 @@ function ThreadReadWorkLogLink(props: {
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
-    | "onGroupResize"
-    | "expandedRowHeights"
     | "continuesWorkLog"
     | "activities"
     | "copiedRowId"
@@ -1448,12 +1308,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
   const answerPreview = history?.preview;
+  const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, messages);
-  const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
-  const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
-    .filter(Boolean)
-    .join(": ");
   const commandNotice =
     notice.type === "notification" && notice.summary === displayText
       ? commandNotificationLabel(notice)
@@ -1469,15 +1326,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
-  // The nested list repositions its siblings as soon as the row changes size.
-  const layout = row.groupedToolDetail ? undefined : WORK_LOG_LAYOUT_TRANSITION;
   return (
     <Animated.View
-      layout={layout}
+      layout={WORK_LOG_LAYOUT_TRANSITION}
       className="overflow-hidden"
-      {...(!row.groupedToolDetail && isFreshRow(row.createdAt)
-        ? { entering: FadeIn.duration(200) }
-        : {})}
+      {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
     >
       <WorkLogPressable
         trailing={
@@ -1625,7 +1478,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-                wrap={expandedRetry}
               >
                 {displayText}
               </WorkLogLabel>
@@ -1695,11 +1547,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         outputImages.length > 0 ||
         row.workEntry.questionAnswer) ? (
         <Animated.View
-          entering={row.groupedToolDetail ? undefined : WORK_LOG_DETAIL_ENTER_TRANSITION}
-          exiting={
-            row.groupedToolDetail || row.groupStandIn ? undefined : WORK_LOG_DETAIL_EXIT_TRANSITION
-          }
-          layout={layout}
+          entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
+          exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
+          layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
           {history ? (
@@ -1707,7 +1557,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">
-              {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
+              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
             </View>
           ) : null}
           <FilePreviewGallery
@@ -1833,11 +1683,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : null}
             {streamsOutput ? null : exitLine}
           </ScrollView>
-          {!streamsOutput &&
-          shownItem.type === "command_execution" &&
-          shownItem.savedOutputPath !== undefined ? (
-            <CommandOutputNotice path={shownItem.savedOutputPath} />
-          ) : null}
           {streamsOutput ? (
             <>
               <ThreadCommandOutput
@@ -1866,7 +1711,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly summaryKind: ToolGroupSummaryKind;
   readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
   readonly themeAppearance: "light" | "dark";
-  readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;
+  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   /** The group's tool source, for an icon T3 found that the provider didn't send. */
   readonly toolSourceKey?: string | undefined;
@@ -1990,7 +1835,6 @@ export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
-  readonly waitingOnSubagents?: boolean | undefined;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
@@ -2019,7 +1863,7 @@ export function ThreadThinkingRow(props: {
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       <ShimmeringWorkContent
-        icon={props.waitingOnSubagents ? "robot" : "brain"}
+        icon="brain"
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>

@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -8,13 +9,14 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 
-import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
 import {
+  GitRefName,
+  TrimmedNonEmptyString,
   VcsProcessExitError,
+  type SourceControlRepositoryVisibility,
   type VcsError,
   type VcsProcessExitFailureKind,
-} from "@t3tools/contracts/vcs";
+} from "@t3tools/contracts";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
@@ -28,10 +30,12 @@ import {
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
+const decodeJsonArray = Schema.decodeUnknownExit(
+  Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+);
 
 const gitLabCliExecutionErrorContext = {
   operation: Schema.Literal("execute"),
@@ -74,11 +78,7 @@ export class GitLabCliAuthenticationError extends Schema.TaggedError<GitLabCliAu
 
 export class GitLabCliRateLimitError extends Schema.TaggedError<GitLabCliRateLimitError>()(
   "GitLabCliRateLimitError",
-  {
-    ...gitLabCliExecutionErrorContext,
-    /** One endpoint's own limit, such as search; the host still answers other requests. */
-    endpointOnly: Schema.optional(Schema.Boolean),
-  },
+  gitLabCliExecutionErrorContext,
 ) {
   get detail(): string {
     return "GitLab API rate limit exceeded.";
@@ -133,10 +133,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
-    // Use the classified failure, never the upstream text, which can include credentials.
-    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
-      ? RESOURCE_NOT_FOUND
-      : "GitLab CLI command failed.";
+    return "GitLab CLI command failed.";
   }
 
   override get message(): string {
@@ -355,7 +352,7 @@ export class GitLabCli extends Context.Service<
       readonly title: string;
       readonly bodyFile: string;
       readonly draft?: boolean;
-    }) => Effect.Effect<GitLabMergeRequestSummary | undefined, GitLabCliError>;
+    }) => Effect.Effect<void, GitLabCliError>;
 
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
@@ -486,25 +483,15 @@ function parseRepositoryLookup(repository: string): {
   }
 }
 
-// glab prints GitLab's sentence for an endpoint's own limit, such as search, without the status.
-const isEndpointLimit = (stderr: string) =>
-  stderr.toLowerCase().includes("too many times. try again later");
-
-// glab prints a missing resource as `404 ... Not Found (HTTP 404)`, or just `HTTP 404` when the
-// response has no message, and an expired OAuth login as an `invalid_grant` refresh failure
-// without suggesting `glab auth login`.
-// A bare "404" is not enough: connection errors echo the request URL, which can contain those digits.
+// glab prints a missing project or merge request as a bare 404, and an expired
+// OAuth login as an `invalid_grant` refresh failure without suggesting `glab auth login`.
 const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null => {
   const normalized = stderr.toLowerCase();
   if (normalized.includes("glab auth login") || normalized.includes("invalid_grant")) {
     return "authentication";
   }
 
-  if (isEndpointLimit(stderr)) {
-    return "rate-limited";
-  }
-
-  if (normalized.includes("not found") || normalized.includes("http 404")) {
+  if (normalized.includes("not found") || normalized.includes("404")) {
     return "not-found";
   }
 
@@ -572,8 +559,6 @@ export const make = Effect.gen(function* () {
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
-    // The process error drops stderr, so note here which limit refused the request.
-    let endpointOnly = false;
     return yield* process
       .run({
         operation: "GitLabCli.execute",
@@ -585,29 +570,13 @@ export const make = Effect.gen(function* () {
           ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
-        classifyFailure: (stderr) => {
-          endpointOnly = isEndpointLimit(stderr);
-          return classifyGlabFailure(stderr);
-        },
-        notFoundDetail: RESOURCE_NOT_FOUND,
+        classifyFailure: classifyGlabFailure,
+        notFoundDetail: "Merge request not found.",
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
-      .pipe(
-        Effect.mapError((cause) => {
-          const error = mapError(cause);
-          return endpointOnly && error._tag === "GitLabCliRateLimitError"
-            ? new GitLabCliRateLimitError({
-                operation: error.operation,
-                command: error.command,
-                cwd: error.cwd,
-                cause,
-                endpointOnly,
-              })
-            : error;
-        }),
-      );
+      .pipe(Effect.mapError(mapError));
   });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>
@@ -729,10 +698,17 @@ export const make = Effect.gen(function* () {
         }
         // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
         const records = sourceProjectPaths
-          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success.records, sourceProjectPaths)
-          : decoded.success.records;
+          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success, sourceProjectPaths)
+          : decoded.success;
         items.push(...records.map(toSummaryWithOptionalUpdatedAt));
-        if (page * pageSize >= limit || decoded.success.rawCount < pageSize) break;
+        // Count raw entries: the decoder drops invalid ones, which would end paging early.
+        const entries = decodeJsonArray(raw);
+        if (
+          page * pageSize >= limit ||
+          (Exit.isSuccess(entries) && entries.value.length < pageSize)
+        ) {
+          break;
+        }
         page += 1;
       }
       return items.slice(0, limit);
@@ -917,7 +893,7 @@ export const make = Effect.gen(function* () {
         );
         targetProjectId = targetProject.id;
       }
-      const { stdout } = yield* execute({
+      yield* execute({
         cwd: input.cwd,
         args: [
           "api",
@@ -938,9 +914,6 @@ export const make = Effect.gen(function* () {
         ],
         stdin: description,
       });
-      // Creation already succeeded. An unreadable reply falls back to branch lookup.
-      const decoded = decodeGitLabMergeRequestJson(stdout.trim());
-      return Result.isSuccess(decoded) ? decoded.success : undefined;
     }),
     getDefaultBranch: Effect.fn("GitLabCli.getDefaultBranch")(function (input) {
       return execute({

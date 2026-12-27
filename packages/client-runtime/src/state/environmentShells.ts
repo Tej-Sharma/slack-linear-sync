@@ -1,14 +1,15 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  type EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+  type ThreadId,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -623,7 +624,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           const wasWaiting = waiting;
           waiting = false;
           const currentSnapshot = next.snapshot.value;
-          const caughtUp =
+          const snapshot =
             wasWaiting &&
             allowThroughSequence &&
             !receivedAuthoritativeSnapshot &&
@@ -631,11 +632,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             item.throughSequence > currentSnapshot.snapshotSequence
               ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
               : currentSnapshot;
-          // The server accepted the cursor, so later events extend it under the server's own id.
-          const snapshot =
-            item.eventLogId === undefined || item.eventLogId === caughtUp.eventLogId
-              ? caughtUp
-              : { ...caughtUp, eventLogId: item.eventLogId };
           next = {
             ...next,
             snapshot: snapshot === currentSnapshot ? next.snapshot : Option.some(snapshot),
@@ -910,17 +906,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     session: Effect.Effect<RpcSession | undefined>,
   ) {
     const held = yield* SubscriptionRef.get(state);
-    const resumable =
+    const resumeFrom =
       Option.isSome(held.snapshot) &&
       canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis)
-        ? held.snapshot.value
+        ? held.snapshot.value.snapshotSequence
         : undefined;
     // HTTP and the socket must agree, or omitted children would return through the socket.
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
-      ...(resumable === undefined ? {} : { resumeFrom: resumable.snapshotSequence }),
-      ...(resumable?.eventLogId === undefined ? {} : { eventLogId: resumable.eventLogId }),
+      ...(resumeFrom === undefined ? {} : { resumeFrom }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
     if ("resumable" in answer.value) return { kind: "resumable" } satisfies HttpShellOutcome;
@@ -1228,9 +1223,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             ? { ...omission, requestCompletionMarker: true as const }
             : {
                 afterSequence: current.snapshot.value.snapshotSequence,
-                ...(current.snapshot.value.eventLogId === undefined
-                  ? {}
-                  : { eventLogId: current.snapshot.value.eventLogId }),
                 // Only rows the client already held may be refused; a cursor from the snapshot just
                 // loaded falls back to the socket snapshot, so a refusal cannot loop.
                 ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
