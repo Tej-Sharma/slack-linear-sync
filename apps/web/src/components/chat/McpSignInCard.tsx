@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
@@ -101,9 +101,7 @@ export function McpSignInCard({
             {gt`Sign in to ${{ server }}`}
           </p>
           {listed?.summary ? (
-            <p dir="auto" className="truncate text-xs text-muted-foreground">
-              {listed.summary}
-            </p>
+            <p className="truncate text-xs text-muted-foreground">{listed.summary}</p>
           ) : null}
         </div>
         <Button type="button" size="xs" className="shrink-0" onClick={() => void begin()}>

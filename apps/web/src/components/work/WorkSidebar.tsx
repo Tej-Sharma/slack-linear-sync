@@ -4,6 +4,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AlarmClockIcon,
   CheckIcon,
+  ChevronDownIcon,
   ClockIcon,
   EllipsisIcon,
   InboxIcon,
@@ -11,6 +12,7 @@ import {
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
+  Undo2Icon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -23,6 +25,7 @@ import { formatUpcomingTimestamp } from "~/timestampFormat";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
+import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -40,6 +43,7 @@ import { draggedTask, isTaskDrag } from "./dragTask";
 import { IncomingStatus } from "./IncomingStatus";
 import { projectOfChat, type ProjectView, type Work } from "./projects";
 import { SourceLogo, TaskMark } from "./TaskSource";
+import { useSettledTasks } from "./useSettledTasks";
 import { useTaskKeys } from "./useTaskKeys";
 import { useMachineName, useWork, useWorkActions } from "./useWork";
 import { useWorkEffects } from "./useWorkEffects";
@@ -58,7 +62,7 @@ import { ProjectMark, ProjectStatusMark, RowMark } from "./WorkMarks";
 import { PrioritySub, SnoozeItems, TaskPlaceItems } from "./WorkMenus";
 import { WorkModeSwitch } from "./WorkModeSwitch";
 
-type Section = "needsYou" | "projects" | "small" | "snoozed";
+type Section = "needsYou" | "projects" | "small" | "snoozed" | "settled";
 
 export function WorkSidebar() {
   const gt = useGT();
@@ -72,6 +76,7 @@ export function WorkSidebar() {
   );
   const urgentNew = list.new.filter(isUrgent);
   const small = smallTasks(list);
+  const settled = useSettledTasks(list, expanded.has("settled"));
   const listed = projects.filter(({ place }) => place === "open" || place === "finished");
   const asleep = projects.filter(({ place }) => place === "snoozed");
   const sectionProps = (section: Section) => ({
@@ -89,6 +94,7 @@ export function WorkSidebar() {
     ...(expanded.has("needsYou") ? list.needsYou : []),
     ...(expanded.has("small") ? small : []),
     ...(expanded.has("snoozed") ? list.held : []),
+    ...settled.tasks,
   ];
   useTaskKeys({ tasks, selectedKey: shown.taskKey });
   const isTaskShown = tasks.some((task) => task.key === shown.taskKey);
@@ -212,6 +218,29 @@ export function WorkSidebar() {
                     />
                   ))}
                 </SidebarMenu>
+              </TaskSection>
+            )}
+            {settled.count === 0 ? null : (
+              <TaskSection
+                label={<T>Settled</T>}
+                count={settled.count}
+                {...sectionProps("settled")}
+              >
+                {rows(settled.tasks, true)}
+                {settled.hasMore ? (
+                  <SidebarMenuButton aria-disabled={settled.loading} onClick={settled.showMore}>
+                    <ChevronDownIcon aria-hidden />
+                    <span className="truncate">
+                      {settled.loading ? (
+                        <T>Loading</T>
+                      ) : settled.failed ? (
+                        <T>Could not load older tasks. Retry</T>
+                      ) : (
+                        <T>Show more</T>
+                      )}
+                    </span>
+                  </SidebarMenuButton>
+                ) : null}
               </TaskSection>
             )}
           </div>
@@ -544,7 +573,7 @@ function TaskRow(props: {
   const isAsking = task.kind === "thread" && finishBlocker(task) === "asks";
   // A main chat stays open with its project, so only what a person wrote can be done here.
   const canFinish = task.project?.isMain !== true || task.reason === "message";
-  const isOpen = task.group !== "done";
+  const isOpen = task.group !== "done" && task.group !== "away";
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -576,7 +605,7 @@ function TaskRow(props: {
             </span>
           )}
         </span>
-        <RowEnd buttons={isOpen && task.kind !== "item" ? (canFinish ? 3 : 2) : 1}>
+        <RowEnd buttons={isOpen && task.kind !== "item" && canFinish ? 3 : 2}>
           {isSmall ? <SmallTaskMark task={task} /> : null}
         </RowEnd>
       </SidebarMenuButton>
@@ -618,6 +647,18 @@ function TaskRow(props: {
             <CheckIcon />
           </SidebarHeaderIconButton>
         ) : null}
+        {isOpen || task.kind === "incoming" ? null : (
+          <SidebarHeaderIconButton
+            label={gt`${{ task: task.title }} is not done yet`}
+            tooltip={gt`Not done yet`}
+            className={mouseButton}
+            onClick={() =>
+              task.kind === "item" ? actions.reopenItem(task.item.id) : void actions.bringBack(task)
+            }
+          >
+            <Undo2Icon />
+          </SidebarHeaderIconButton>
+        )}
       </RowButtons>
     </SidebarMenuItem>
   );
@@ -638,6 +679,13 @@ function SmallMark({ task }: { readonly task: WorkTask }) {
 
 function SmallTaskMark({ task }: { readonly task: WorkTask }) {
   const m = useMessages();
+  if (task.reason === "done") {
+    return (
+      <span className="text-xs font-normal tabular-nums">
+        <RelativeTimeLabel timestamp={task.at} />
+      </span>
+    );
+  }
   const label = m(REASON_LABEL[task.reason]);
   const state = task.reason === "pullRequest" ? "open" : task.reason === "merged" ? "merged" : null;
   const pullRequest = state === null ? null : PULL_REQUEST_STATE_PRESENTATION[state];
@@ -648,10 +696,7 @@ function SmallTaskMark({ task }: { readonly task: WorkTask }) {
       className={cn("size-3.5", pullRequest.toneClassName)}
     />
   ) : (
-    <RowMark
-      mark={task.group === "running" ? "working" : task.group === "done" ? "done" : null}
-      label={label}
-    />
+    <RowMark mark={task.group === "running" ? "working" : null} label={label} />
   );
 }
 

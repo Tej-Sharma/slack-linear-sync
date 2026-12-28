@@ -11,8 +11,8 @@ import type {
   IssueEventReference,
   IssueReaction,
   IssueState,
-} from "@t3tools/contracts/issue";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -44,15 +44,10 @@ import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
-import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
-import {
-  closedAgo,
-  formatCompactRelativeTime,
-  formatRelativeTimeSentence,
-  openedAgo,
-} from "@t3tools/client-runtime/relative-time";
+import { relativeTime } from "../home/threadRowStatus.ts";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import {
   type IssueParams,
@@ -64,7 +59,6 @@ import {
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
-import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
@@ -198,9 +192,6 @@ function Identity(props: Rows["identity"]) {
   const { params } = useIssueContext();
   const { detail, access } = props;
   const { nowMs } = props;
-  const age = detail.closedAt
-    ? formatRelativeTimeSentence(detail.closedAt, closedAgo, m, nowMs)
-    : formatRelativeTimeSentence(detail.createdAt, openedAgo, m, nowMs);
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
@@ -225,11 +216,11 @@ function Identity(props: Rows["identity"]) {
         >
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        {age ? (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-            {age}
-          </Text>
-        ) : null}
+        <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+          {detail.closedAt
+            ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
+            : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
+        </Text>
       </View>
       {detail.labels.length > 0 || access?.labels === true ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -598,7 +589,7 @@ function CommentRow(props: Rows["comment"]) {
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.tertiary}>
-            {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
+            {relativeTime(comment.createdAt, props.nowMs)}
           </Text>
         </View>
         {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
@@ -666,7 +657,7 @@ function EventRow(props: Rows["event"]) {
         <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
       )}
       <Text fontSize={11} color={theme.tertiary}>
-        {formatCompactRelativeTime(event.createdAt, m, props.nowMs)}
+        {relativeTime(event.createdAt, props.nowMs)}
       </Text>
     </View>
   );
@@ -754,8 +745,7 @@ export function IssueScreen() {
 function IssueRoute(props: { readonly params: IssueParams }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("left", "right");
-  const bottomInset = useBottomInset();
+  const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = props;
   const target = useMemo(() => issueTarget(params), [params]);
@@ -1019,50 +1009,48 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     />
   );
   return (
-    <ForgeChangeRequest changeRequest={detail && { provider: detail.tracker, url: detail.url }}>
-      <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
-        {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
-        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          <NavigationBar
-            title={{
-              text: detail?.displayKey ?? params.issueKey,
-              subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
-            }}
-            {...(canUseInspector && detail !== null
-              ? {
-                  actions: {
-                    items: [
-                      {
-                        id: "details",
-                        title: m(msg("Issue details")),
-                        systemImage: "info.circle",
-                      },
-                    ],
-                    onSelect: toggleDetailsInspector,
-                  },
-                }
-              : {})}
-            menu={{ title: m(msg("Issue actions")), items: menuItems }}
-          />
-          {showComposer ? (
-            // Native keyboard avoidance: the composer (last child) rides the keyboard.
-            <KeyboardInset layout={{ flex: 1 }}>
-              {list}
-              <CommentComposer
-                placeholder={
-                  access?.comment === true
-                    ? m(msg("Leave a comment"))
-                    : (access?.blocked ?? m(msg("You cannot comment here.")))
-                }
-                bottomInset={bottomInset}
-                onSend={sendComment}
-              />
-            </KeyboardInset>
-          ) : (
-            list
-          )}
-        </View>
-      </IssueContext.Provider>
-    </ForgeChangeRequest>
+    <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
+      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{
+            text: detail?.displayKey ?? params.issueKey,
+            subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
+          }}
+          {...(canUseInspector && detail !== null
+            ? {
+                actions: {
+                  items: [
+                    {
+                      id: "details",
+                      title: m(msg("Issue details")),
+                      systemImage: "info.circle",
+                    },
+                  ],
+                  onSelect: toggleDetailsInspector,
+                },
+              }
+            : {})}
+          menu={{ title: m(msg("Issue actions")), items: menuItems }}
+        />
+        {showComposer ? (
+          // Native keyboard avoidance: the composer (last child) rides the keyboard.
+          <KeyboardInset layout={{ flex: 1 }}>
+            {list}
+            <CommentComposer
+              placeholder={
+                access?.comment === true
+                  ? m(msg("Leave a comment"))
+                  : (access?.blocked ?? m(msg("You cannot comment here.")))
+              }
+              bottomInset={insets.bottom}
+              onSend={sendComment}
+            />
+          </KeyboardInset>
+        ) : (
+          list
+        )}
+      </View>
+    </IssueContext.Provider>
   );
 }

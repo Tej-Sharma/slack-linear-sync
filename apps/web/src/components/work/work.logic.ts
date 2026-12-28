@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed, isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -128,7 +128,7 @@ export type SessionState =
   | "waiting"
   | "offline";
 
-/** `away` is not shown: finished before today, or part of a project that sleeps or is closed. */
+/** `away` is finished before today, or part of a project that sleeps or is closed. */
 export type WorkGroup =
   | "new"
   | "needsYou"
@@ -1125,11 +1125,15 @@ export function taskOfThread(list: WorkList, key: string): WorkTask | null {
   );
 }
 
-/** Small tasks an agent works on, that wait on others, or that are done. */
+const isSmallTask = (task: WorkTask) => task.project === null && task.kind !== "incoming";
+
+/** Small tasks an agent works on, or that wait on others. */
 export const smallTasks = (list: WorkList): ReadonlyArray<WorkTask> =>
-  [...list.running, ...list.waiting, ...list.done].filter(
-    (task) => task.project === null && task.kind !== "incoming",
-  );
+  [...list.running, ...list.waiting].filter(isSmallTask);
+
+/** Small tasks that are done, the last one first. Without a project, `away` is what is done. */
+export const settledTasks = (list: WorkList): ReadonlyArray<WorkTask> =>
+  [...list.done, ...list.away].filter(isSmallTask);
 
 /** Every agent of a task, the main chat first. */
 export const agentsOf = (task: ThreadTask): ReadonlyArray<WorkSession> => [

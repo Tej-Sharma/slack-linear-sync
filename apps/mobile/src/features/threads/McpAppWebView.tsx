@@ -1,13 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import {
-  type EnvironmentId,
-  type ThreadId,
-  type TurnItemId,
-  CommandId,
-  MessageId,
-} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -19,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { CommandId, MessageId } from "@t3tools/contracts";
 import {
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -27,7 +22,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";
 import { type M, msg, T, useGT, Var, useMessages } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -45,18 +40,12 @@ import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useAssetUrlState } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  resolveThreadLink,
-  useEnvironmentPreviewTunnelOff,
-  useThreadShell,
-} from "../../state/entities";
+import { resolveThreadLink, useThreadShell } from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { loopbackUrlForDevice } from "../browser/browserTabs";
-import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -144,8 +133,6 @@ export function ThreadMcpApp(props: {
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
-  const openLocalPreview = useOpenLocalPreview();
-  const previewTunnelOff = useEnvironmentPreviewTunnelOff(props.environmentId);
   const insets = useSafeAreaInsets();
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
@@ -239,8 +226,6 @@ export function ThreadMcpApp(props: {
     toolDefinition,
     navigation,
     openThread,
-    openLocalPreview,
-    previewTunnelOff,
   };
   const latest = useRef(live);
   // The attached WebView owns its host; state lets the tool-call effect pair
@@ -383,7 +368,7 @@ export function ThreadMcpApp(props: {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
-        const { environmentId, conversationThreadId } = latest.current.props;
+        const { environmentId } = latest.current.props;
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const ref =
@@ -393,14 +378,6 @@ export function ThreadMcpApp(props: {
             environmentId: String(ref.environmentId),
             threadId: String(ref.threadId),
           });
-          return;
-        }
-        const loopback = latest.current.previewTunnelOff ? null : loopbackUrlForDevice(url);
-        if (loopback !== null) {
-          latest.current.openLocalPreview(
-            { environmentId: String(environmentId), threadId: String(conversationThreadId) },
-            loopback,
-          );
           return;
         }
         if (!(await tryOpenExternalUrl(url, "mcp-app"))) {

@@ -1,7 +1,4 @@
-import {
-  SourceControlSignInError,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
+import { SourceControlSignInError, type SourceControlProviderKind } from "@t3tools/contracts";
 import {
   defineSourceControlDriver,
   withOwnServices,
@@ -9,7 +6,7 @@ import {
 } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as HttpClient from "effect/http/HttpClient";
+import { HttpClient } from "effect/http";
 
 import { definition } from "../shared/definition.ts";
 

@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -7,7 +7,6 @@ import {
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
   assertVisibleTurnItemsMirrorLocalTurnItems,
-  assistantTexts,
   CLAUDE_LOCAL_BASH_TASK_PROMPT,
   projectionFor,
 } from "../shared.ts";
@@ -44,7 +43,10 @@ export function assertClaudeLocalBashTaskOutput(
     "Claude local_bash task lifecycle events must not project subagent nodes",
   );
 
-  assert.deepEqual(assistantTexts(projection.turnItems), [
+  const assistantTexts = projection.turnItems.flatMap((item) =>
+    item.type === "assistant_message" ? [item.text] : [],
+  );
+  assert.deepEqual(assistantTexts, [
     "I'll run the typecheck command now.",
     "claude local bash task fixture complete",
   ]);

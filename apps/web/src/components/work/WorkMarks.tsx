@@ -99,10 +99,7 @@ export function ProjectStatusMark({ status }: { readonly status: ProjectStatus }
 }
 
 /** The one mark at the end of a small task's row. `label` is what it says, for a screen reader. */
-export function RowMark(props: {
-  readonly mark: "working" | "done" | null;
-  readonly label: string;
-}) {
+export function RowMark(props: { readonly mark: "working" | null; readonly label: string }) {
   if (props.mark === null) return null;
   return (
     <span role="img" aria-label={props.label} className={box}>

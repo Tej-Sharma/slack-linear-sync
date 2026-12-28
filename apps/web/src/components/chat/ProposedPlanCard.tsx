@@ -8,9 +8,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  AuthFilesystemWriteScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
   buildProposedPlanMarkdownFilename,
@@ -352,7 +354,6 @@ function SavePlanToWorkspaceForm({
           </span>
           <Input
             id={savePathInputId}
-            dir="ltr"
             value={savePath}
             onChange={(event) => setSavePath(event.target.value)}
             placeholder={placeholder}

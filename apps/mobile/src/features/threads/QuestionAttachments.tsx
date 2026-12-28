@@ -1,7 +1,6 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { TextInputWrapper } from "expo-paste-input";
 import { AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -11,8 +10,7 @@ import {
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -88,7 +86,6 @@ export function QuestionAttachments(props: {
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-    addition: AttachmentAddition,
   ) => {
     if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
@@ -103,7 +100,6 @@ export function QuestionAttachments(props: {
     }, 0);
     return appendComposerDraftAttachments(key, attachments, {
       maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
-      addition,
     });
   };
   const paste = useNativePaste((uris) => {
@@ -121,7 +117,7 @@ export function QuestionAttachments(props: {
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,
-          append: (attachments, addition) => append(key, attachments, addition),
+          append: (attachments) => append(key, attachments),
         }),
       )
       .then(({ error, rejected }) => {
@@ -156,7 +152,7 @@ export function QuestionAttachments(props: {
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
-        append: (attachments, addition) => append(key, attachments, addition),
+        append: (attachments) => append(key, attachments),
       });
       if (result.error || result.rejected > 0)
         Dialog.alert(gt`Could not attach file`, result.error ?? gt`Too many attachments.`);
@@ -219,9 +215,7 @@ export function QuestionAttachments(props: {
             focusedRef.current = false;
             onInputFocusChange?.(false);
           }}
-          placeholder={
-            props.question.options.length === 0 ? gt`Type your answer` : gt`Or type a custom answer`
-          }
+          placeholder={gt`Or type a custom answer`}
           className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
         />
       </TextInputWrapper>

@@ -4,20 +4,15 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@t3tools/contracts";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import {
-  buildThreadListRowItems,
-  threadListRowsAreEqual,
-} from "@t3tools/client-runtime/state/thread-list";
+import { buildThreadListRowItems, threadListRowsAreEqual } from "./threadList";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
@@ -56,6 +51,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     searchQuery: "",
     searchMatches: new Map(),
     settlementEnvironmentIds: environmentIds,
+    snoozeEnvironmentIds: environmentIds,
     pinReorderEnvironmentIds: environmentIds,
     activeReorderEnvironmentIds: environmentIds,
     queuedThreadKeys: new Set(),
@@ -106,12 +102,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   await act(async () => root.render(<Probe input={nextMinute} tab="chats" />));
   expect(seen.at(-1)!.layout).toBe(initial.layout);
   expect(seen.at(-1)!.items).not.toBe(initial.items);
-  // Rows whose labels hold still compare equal, so the recycler leaves them alone.
-  expect(
-    seen
-      .at(-1)!
-      .items.filter((item, index) => !threadListRowsAreEqual(initial.items[index]!, item)),
-  ).toEqual([]);
+  expect(seen.at(-1)!.items.find((item) => item.type === "list-thread")).toMatchObject({
+    snoozePresetMinute: nextMinute.now,
+  });
 
   await act(async () => root.render(<Probe input={{ ...input, environmentId }} tab="chats" />));
   expect(seen.at(-1)!.layout.items).toHaveLength(85);
@@ -312,7 +305,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     ),
   );
   const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
-  const searchMatches = new Map();
+  const searchMatches = new Map<string, unknown>();
   const queuedThreadKeys = new Set<string>();
   const now = "2026-01-02T00:00:00.000Z";
 
@@ -340,6 +333,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       searchQuery: "",
       searchMatches,
       settlementEnvironmentIds: envs.settlementEnvironmentIds,
+      snoozeEnvironmentIds: envs.snoozeEnvironmentIds,
       pinReorderEnvironmentIds: envs.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: envs.activeReorderEnvironmentIds,
       queuedThreadKeys,
@@ -526,7 +520,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   ];
 
   const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
-  const searchMatches = new Map();
+  const searchMatches = new Map<string, unknown>();
   const queuedThreadKeys = new Set<string>();
   let latest: ReturnType<typeof useThreadList> | undefined;
   function Probe(props: {
@@ -544,6 +538,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       searchQuery: props.searchQuery,
       searchMatches,
       settlementEnvironmentIds: allEnvIds,
+      snoozeEnvironmentIds: allEnvIds,
       pinReorderEnvironmentIds: props.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: props.activeReorderEnvironmentIds,
       queuedThreadKeys,

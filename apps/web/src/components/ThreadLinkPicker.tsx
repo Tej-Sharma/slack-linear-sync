@@ -11,16 +11,20 @@ import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type ThreadIssueLink, threadIssueKeysEqual } from "@t3tools/contracts/issue";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as Atom from "effect/reactivity/Atom";
+import {
+  type EnvironmentId,
+  type ThreadId,
+  type ThreadIssueLink,
+  type ThreadPullRequestLink,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useProjects } from "~/state/entities";
-import { useConnectedEnvironmentIds, useEnvironmentLabel } from "~/state/environments";
+import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
 import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
@@ -112,7 +116,7 @@ export function ThreadLinkPicker({
   const threads = useAtomValue(threadLinkPickerThreadsAtomFamily(environmentId));
   const projects = useProjects();
   const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
-  const environmentLabel = useEnvironmentLabel(environmentId) ?? gt`this environment`;
+  const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
   const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });

@@ -1,8 +1,7 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -22,8 +21,7 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
-import { themeRowStyles } from "./ThreadListRow.tsx";
+import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -71,7 +69,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   }
 }
 
-export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
+async function openTask(task: PendingTask, environmentLabel: string | null) {
   if ("draft" in task) {
     appAtomRegistry.set(newChatDraftAtom, task.draft);
     openNewChatWithDraft();
@@ -150,8 +148,6 @@ export function PendingTaskRow(props: {
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
-  /** The thread jump shortcut, while its modifier is held. */
-  readonly jumpHint?: string | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -180,12 +176,14 @@ export function PendingTaskRow(props: {
     },
   ];
   const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
+    id === "retry" && failed
+      ? retryQueuedChat(task.messageId).then(() => true)
+      : confirmDelete(task);
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openPendingTask(task, props.environmentLabel)}
+      onPress={() => void openTask(task, props.environmentLabel)}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -257,7 +255,11 @@ export function PendingTaskRow(props: {
             }}
           >
             {props.environmentLabel !== null && props.machine !== undefined ? (
-              <Icon name={MACHINE_SYMBOLS[props.machine]} size={13} color={tone.tertiary} />
+              <Icon
+                name={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
+                size={13}
+                color={tone.tertiary}
+              />
             ) : null}
             <Text
               fontSize={13}
@@ -271,7 +273,6 @@ export function PendingTaskRow(props: {
           </View>
         ) : null}
       </View>
-      {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </Pressable>
   );
 

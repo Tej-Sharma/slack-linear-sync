@@ -1,11 +1,10 @@
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  ScheduledTaskUpsertWebhookFilter,
-  type ScheduledTaskWebhookFilter,
+  ScheduledTaskWebhookFilter,
   type ScheduledTaskWebhookFilterOp,
   type ScheduledTaskSchedule,
-} from "@t3tools/contracts/scheduledTask";
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
@@ -105,7 +104,7 @@ export function webhookFilterDrafts(
   }));
 }
 
-const decodeFilter = Schema.decodeUnknownOption(ScheduledTaskUpsertWebhookFilter);
+const decodeFilter = Schema.decodeUnknownOption(ScheduledTaskWebhookFilter);
 
 /**
  * Checks each row with the server's own schema, so a draft that parses here

@@ -1,9 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   type OrchestrationV2Command,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,6 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { openApp } from "../../test/openApp";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer.
@@ -58,19 +57,28 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  await using app = await openApp(path(first.id));
+  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -79,7 +87,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(app.router.history.location.pathname).toBe(path(second.id));
+    expect(router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -87,7 +95,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(app.router.history.location.pathname).toBe(path(second.id));
+  expect(router.history.location.pathname).toBe(path(second.id));
 });
 
 it("moves between tasks with T3's thread keys", async () => {
@@ -259,6 +267,41 @@ it.each([
   await vi.waitFor(() =>
     expect(app.router.history.location.href).toBe(toBoard ? "/work?board=true" : taskUrl(ids[1])),
   );
+});
+
+it("keeps small tasks that are done in a list of their own", async () => {
+  const settled = Array.from({ length: 12 }, (_, index) => ({
+    ...threadWithHistory(`settled-${index}`, 1),
+    settled: true as const,
+  }));
+  using _environment = installFakeEnvironment(settled);
+  const sent: OrchestrationV2Command[] = [];
+  using _dispatch = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) => {
+      sent.push(command);
+      return Effect.succeed({ sequence: 1 });
+    },
+  );
+  await using _app = await openTasks("/work");
+  const more = page.getByRole("button", { name: /^More for / });
+
+  // Closed at first, and not among the small tasks.
+  const header = page.getByRole("button", { name: /^Settled\s*12/ });
+  await expect.element(header).toBeVisible();
+  await expect.element(page.getByText("Small tasks")).not.toBeInTheDocument();
+  expect(more.elements()).toHaveLength(0);
+
+  await userEvent.click(header);
+  await vi.waitFor(() => expect(more.elements()).toHaveLength(10));
+  await userEvent.click(page.getByRole("button", { name: "Show more" }));
+  await vi.waitFor(() => expect(more.elements()).toHaveLength(12));
+  await expect.element(page.getByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+
+  const row = more.first().element().closest("li")!;
+  await userEvent.hover(row);
+  await userEvent.click(page.elementLocator(row).getByRole("button", { name: /is not done yet$/ }));
+  await vi.waitFor(() => expect(sent.map(({ type }) => type)).toContain("thread.unsettle"));
 });
 
 /** The window with one project, its main chat, a side chat, and one thing that came in. */
@@ -470,7 +513,14 @@ it("sends a selected reply to the main chat once under the edited goal", async (
 it("omits Start new agent from a selected reply outside projects", async () => {
   const thread = threadWithHistory("standalone", 1);
   using _environment = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
   const paragraph = page.getByText("Answer 0 for standalone.");
   await expect.element(paragraph).toBeVisible();
   await userEvent.tripleClick(paragraph);

@@ -1,6 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -14,6 +14,8 @@ import {
   pruneMarks,
   pruneWorkItems,
   searchAfterTask,
+  settledTasks,
+  smallTasks,
   startOfDayMs,
   startOfNextDayMs,
   taskOfThread,
@@ -560,6 +562,17 @@ describe("chats about one ticket", () => {
     expect(list.running.map((task) => task.priority)).toEqual(["high"]);
     expect(list.new).toEqual([]);
   });
+});
+
+it("lists a small task as done, not as work, however long ago that was", () => {
+  const settled = (id: string, settledAt: string) =>
+    chat(id, { settledOverride: "settled", settledAt });
+  const list = build(
+    [settled("old", at(12, 20)), settled("today", at(12)), running("busy")],
+    [item("typed", { doneAt: at(11) })],
+  );
+  expect(smallTasks(list).map(({ title }) => title)).toEqual(["busy"]);
+  expect(settledTasks(list).map(({ title }) => title)).toEqual(["today", "typed", "old"]);
 });
 
 describe("a task called done while its agent works", () => {

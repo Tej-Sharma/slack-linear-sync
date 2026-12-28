@@ -12,8 +12,12 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const DAY_MS = 86_400_000;
 
+/** Per installation: its latest release, when it may next be installed, and attempts so far. */
+export type SeenReleases = Map<string, { version: string; installAt: number; attempts: number }>;
+
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
+  seen: SeenReleases,
 ) {
   const settings = yield* Settings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
@@ -34,7 +38,6 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
   const now = yield* Clock.currentTimeMillis;
-  const skippedInstallations = new Set<string>();
   for (const { instanceId } of yield* registry.refresh()) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
@@ -54,23 +57,16 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
         yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
       ) ?? instanceId;
     if (compatibility === "broken" || compatibility === "unsupported") {
-      yield* sql`DELETE FROM provider_auto_update_releases WHERE installation = ${installation}`;
+      seen.delete(installation);
       continue;
     }
-    if (skippedInstallations.has(installation)) continue;
     // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
     // is installed: one pulled or marked broken in that time never is. Whenever the latest release
     // changes, or comes back, its day starts again. A failed install is retried once, a day later.
-    // Stored, because a server that is closed every day never runs for a whole day.
-    let [release] = yield* sql<{ version: string; installAt: number; attempts: number }>`
-      SELECT version, install_at AS "installAt", attempts
-      FROM provider_auto_update_releases WHERE installation = ${installation}`;
+    let release = seen.get(installation);
     if (release?.version !== latest) {
       release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
-      yield* sql`
-        INSERT OR REPLACE INTO provider_auto_update_releases
-          (installation, version, install_at, attempts)
-        VALUES (${installation}, ${latest}, ${release.installAt}, 0)`;
+      seen.set(installation, release);
     }
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
@@ -79,7 +75,6 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       .updateProvider({
         provider: next.driver,
         instanceId,
-        dropIfBusy: true,
         // Only the release that waited out its day. An installer that names no version before
         // installing is trusted with the one checked here.
         canStart: (version) =>
@@ -91,12 +86,8 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     // A dropped update puts back the state it replaced, so only a finished attempt counts.
     const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
     if (after?.updateState?.finishedAt !== finishedAt) {
-      yield* sql`
-        UPDATE provider_auto_update_releases
-        SET attempts = attempts + 1, install_at = ${now + DAY_MS}
-        WHERE installation = ${installation}`;
-    } else {
-      skippedInstallations.add(installation);
+      release.attempts += 1;
+      release.installAt = now + DAY_MS;
     }
   }
 });
@@ -116,10 +107,11 @@ export const layer = Layer.effectDiscard(
         Effect.forever,
       ),
     ).pipe(forkParked);
+    const seen: SeenReleases = new Map();
     // The first pass waits out startup's provider probes; later ones run every 30 minutes.
     yield* Effect.sleep("5 minutes").pipe(
       Effect.andThen(
-        sweep(machineHasWork()).pipe(
+        sweep(machineHasWork(), seen).pipe(
           Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
           Effect.andThen(Effect.sleep("30 minutes")),
           Effect.forever,

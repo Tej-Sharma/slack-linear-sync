@@ -2,21 +2,20 @@ import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
-import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  CommandId,
+  EnvironmentId,
   isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import {
+  isRuntimeModeAbove,
   OrchestratorMcpFailure,
   orchestratorMcpReadOnlySubagentSend,
-} from "@t3tools/contracts/orchestratorMcp";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  isRuntimeModeAbove,
+  type ProjectId,
+  type ProviderInstanceId,
   type ProviderInteractionMode,
   type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
@@ -165,8 +164,7 @@ export const dispatchFailure = (
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
     : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-        error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
-        error._tag === "OrchestratorThreadMovedError"
+        error._tag === "OrchestratorSubagentThreadReadOnlyError"
       ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
       : (error._tag === "OrchestratorDispatchError" ||
             error._tag === "OrchestratorCommandRejectedError") &&
@@ -176,12 +174,7 @@ export const dispatchFailure = (
             code: "orchestration_error",
             message: Array.from(error.cause).slice(0, 1000).join(""),
           })
-        : error._tag === "OrchestratorCommandPreviouslyRejectedError"
-          ? new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: Array.from(error.detail).slice(0, 1000).join(""),
-            })
-          : unavailable();
+        : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -331,32 +324,29 @@ export const assertBroadestAccess = (context: Caller, what: string) => {
       );
 };
 
-/** A linked caller may be an agent in a thread of its own, which cannot supply a target here. */
-export const targetRequired = (
-  scope: McpInvocationContext.McpInvocationScope,
-  target: "projectId" | "threadId",
-) =>
-  new OrchestratorMcpFailure({
-    code: "target_required",
-    message:
-      scope.client?.linked === true
-        ? `Pass ${target} explicitly for calls to a linked environment.`
-        : `Pass ${target}: this MCP client is not running inside a T3 thread.`,
-  });
-
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
   projectId !== undefined
     ? Effect.succeed(projectId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.projectId)
-      : Effect.fail(targetRequired(context.scope, "projectId"));
+      : Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "target_required",
+            message: "Pass projectId: this MCP client is not running inside a T3 thread.",
+          }),
+        );
 
 const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
     ? Effect.succeed(threadId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.id)
-      : Effect.fail(targetRequired(context.scope, "threadId"));
+      : Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "target_required",
+            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
+          }),
+        );
 
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
