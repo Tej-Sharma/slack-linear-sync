@@ -5,8 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -138,6 +137,9 @@ export function useWorkActions() {
   const { settleThread, unsettleThread, snoozeThread, unsnoozeThread } = useThreadActions();
   const { defaultProjectRef, handleNewThread } = useHandleNewThread();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const [, setItems] = useWorkItems();
   const [, setMarks] = useIncomingMarks();
   const [, setPages] = useTaskPages();
@@ -464,6 +466,19 @@ export function useWorkActions() {
 
   return {
     openSession,
+    renameChat: async ({ thread }: WorkSession, title: string) => {
+      if (title === "" || title === thread.title) return;
+      const { environmentId, id: threadId } = thread;
+      didIt(await updateMetadata({ environmentId, input: { threadId, title } }));
+    },
+    /** Puts a side chat away. It stays on the page of its task or project. */
+    closeSideChat: async (session: WorkSession) => {
+      if (!didIt(await settleThread(refOf(session)))) return;
+      tell(
+        gt`Done: ${{ task: session.thread.title }}`,
+        () => void unsettleThread(refOf(session)).then(didIt),
+      );
+    },
     openDetails,
     openNewProject,
     openProject,

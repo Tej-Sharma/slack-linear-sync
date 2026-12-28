@@ -5,8 +5,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { expect } from "vite-plus/test";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";

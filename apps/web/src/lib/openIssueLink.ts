@@ -1,6 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import type {
+  EnvironmentId,
+  IssueTrackerConnectionList,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";

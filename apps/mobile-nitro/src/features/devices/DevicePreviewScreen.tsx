@@ -4,9 +4,10 @@ import {
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
-import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -72,7 +73,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const refreshState = useAtomRefresh(stateAtom);
   const stateData = AsyncResult.getOrElse(stateResult, () => null);
   const stateError =
-    stateResult._tag === "Failure" ? atomCommandFailureMessage(stateResult, m) : null;
+    stateResult._tag === "Failure" ? String(Cause.squash(stateResult.cause)) : null;
 
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
@@ -120,7 +121,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
       { reportFailure: false },
     ).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      alert(mNow(msg("Could not shut down device")), atomCommandFailureMessage(result, mNow));
+      alert(mNow(msg("Could not shut down device")), String(Cause.squash(result.cause)));
     }
   };
 

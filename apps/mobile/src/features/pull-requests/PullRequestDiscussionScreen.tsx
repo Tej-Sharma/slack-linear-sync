@@ -11,11 +11,8 @@ import {
   type AtomCommandResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  pullRequestConversationThreads,
-  type PullRequestThreadComment,
-} from "@t3tools/contracts/pullRequest";
+import { AsyncResult } from "effect/reactivity";
+import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View, type ScrollViewInstance } from "react-native";
@@ -26,8 +23,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
-import { compareTimestamps } from "../../lib/time";
+import { compareTimestamps, relativeTime } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
@@ -37,7 +33,6 @@ import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
-import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 
@@ -75,9 +70,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       (thread) => thread.id === params.discussionId,
     );
   const filePath = thread?.path ?? null;
-  const store = usePullRequestReviewDraft(params, params.discussionId);
-  const body = store.draft.comment;
-  const setBody = (comment: string) => store.update((draft) => ({ ...draft, comment }));
+  const [body, setBody] = useState("");
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -128,8 +121,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
         input: { ...target.input, threadId: thread.id, body: submitted },
       });
       if (AsyncResult.isFailure(response)) return response;
-      store.update((draft) => (draft.comment === submitted ? { ...draft, comment: "" } : draft));
-      void store.flush();
+      setBody((current) => (current === submitted ? "" : current));
       setNotice(gt`Reply posted.`);
       refresh();
       return response;
@@ -171,7 +163,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       ? resolvePullRequestReviewAnchor(location.anchor, [], [{ comments }])
       : null;
   const canReply = permissions.canReply && Boolean(thread);
-  const draftError = canReply ? store.error : null;
   const resolveLabel = thread?.isResolved
     ? gt({ context: "review thread" })`Unresolve`
     : gt({ context: "review thread" })`Resolve`;
@@ -276,7 +267,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    {formatCompactRelativeTime(comment.createdAt, messages)}
+                    {relativeTime(comment.createdAt, undefined, messages)}
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />
@@ -299,9 +290,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 onPress={() => void more()}
               />
             ) : null}
-            {error || activity.error || draftError ? (
+            {error || activity.error ? (
               <Text selectable className="py-4 text-sm text-danger-foreground">
-                {error ?? activity.error ?? draftError}
+                {error ?? activity.error}
               </Text>
             ) : null}
             {notice ? <Text className="py-4 text-sm text-foreground-muted">{notice}</Text> : null}

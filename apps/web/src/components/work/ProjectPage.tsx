@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
@@ -12,7 +12,7 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
@@ -21,9 +21,9 @@ import { formatUpcomingTimestamp } from "~/timestampFormat";
 import { RelativeTime } from "../RelativeTime";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { PartText } from "./IncomingTaskView";
+import { LineInput } from "./LineInput";
 import { doneCount, type CameIn, type GoalView, type ProjectView } from "./projects";
 import { SourceLogo } from "./TaskSource";
 import { readPageLines, type PageLines } from "./taskPage";
@@ -683,52 +683,6 @@ function AddLine(props: {
         onCancel={() => setIsAdding(false)}
       />
     </div>
-  );
-}
-
-/** One line of text. Enter or leaving it saves, Escape does not. */
-function LineInput(props: {
-  readonly text: string;
-  readonly label: string;
-  readonly placeholder?: string;
-  readonly staysOpen?: boolean;
-  readonly onSave: (text: string) => void;
-  readonly onCancel: () => void;
-}) {
-  const [text, setText] = useState(props.text);
-  // The field also loses the focus when Enter or Escape takes it away.
-  const isLeft = useRef(false);
-  const save = () => {
-    isLeft.current = props.staysOpen !== true;
-    props.onSave(text.trim());
-    if (props.staysOpen) setText("");
-  };
-  return (
-    <Input
-      size="sm"
-      autoFocus
-      value={text}
-      aria-label={props.label}
-      placeholder={props.placeholder}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => {
-        if (isLeft.current) return;
-        save();
-        props.onCancel();
-      }}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") {
-          event.preventDefault();
-          save();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          isLeft.current = true;
-          props.onCancel();
-        }
-      }}
-    />
   );
 }
 

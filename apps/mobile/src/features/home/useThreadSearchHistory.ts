@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-history";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";

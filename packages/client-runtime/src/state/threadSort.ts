@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import {
   generateSpreadPinOrderKeys,

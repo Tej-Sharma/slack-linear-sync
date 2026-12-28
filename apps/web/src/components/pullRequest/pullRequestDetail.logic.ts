@@ -8,24 +8,11 @@ import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-e
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { scriptNumber } from "@t3tools/shared/scriptNumber";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
-import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
-import { orderByTime } from "@t3tools/client-runtime/time-order";
-import {
-  allowedPullRequestUpdateMethods,
-  canPerformPullRequestAction,
-  type PullRequestActionSubject,
-} from "@t3tools/client-runtime/pull-request-actions";
 
-import {
-  isEscapedAlertQuote,
-  isMarkdownHardBreak,
-  markdownHtmlComments,
-  markdownTree,
-} from "~/markdown/wordsHast";
+import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
@@ -33,38 +20,36 @@ import {
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-  type PullRequestContextMetadata,
-} from "@t3tools/contracts/composerContext";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { GitCommandError, type VcsRef } from "@t3tools/contracts/git";
-import {
+  GitCommandError,
   PullRequestDetail,
   PullRequestOperationError,
   type PullRequestAction,
   type PullRequestActor,
+  type PullRequestBaseComparison,
   type PullRequestCheck,
   type PullRequestChecksState as ContractPullRequestChecksState,
   type PullRequestComment,
   type PullRequestActivity,
   type PullRequestCommit,
+  type PullRequestContextMetadata,
   type PullRequestDetailView,
   type PullRequestMergeability,
   type PullRequestReaction,
   type PullRequestMergeMethod,
   type PullRequestRef,
+  type RepositoryIdentity,
   type PullRequestConversationThread,
   type PullRequestReviewThread,
   type PullRequestState,
   type PullRequestUpdateMethod,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type {
-  ThreadLinkedPullRequest,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
+  SourceControlProviderKind,
+  type ThreadLinkedPullRequest,
+  type ThreadPullRequestLink,
+  type VcsRef,
+} from "@t3tools/contracts";
 import {
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeysEqual,
@@ -308,8 +293,32 @@ export function isStackedPullRequestBase(
   return defaultBranch !== baseBranch;
 }
 
+type PullRequestActionableDetail = Pick<
+  PullRequestDetail,
+  "state" | "isDraft" | "mergeability" | "capabilities" | "viewerPermissions" | "mergeCapabilities"
+>;
+
+export function allowedPullRequestMergeMethods(
+  detail: Pick<PullRequestActionableDetail, "capabilities" | "mergeCapabilities"> | null,
+): ReadonlyArray<PullRequestMergeMethod> {
+  return detail === null
+    ? []
+    : detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
+}
+
+function canPerformPullRequestAction(
+  detail: Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> | null,
+  action: PullRequestAction,
+): boolean {
+  return (
+    detail !== null &&
+    detail.capabilities.actions.includes(action) &&
+    detail.viewerPermissions.actions.includes(action)
+  );
+}
+
 export function isPullRequestConflicting(
-  detail: Pick<PullRequestDetail, "state" | "mergeability"> | null,
+  detail: Pick<PullRequestActionableDetail, "state" | "mergeability"> | null,
 ): boolean {
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
@@ -374,7 +383,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
+  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
@@ -384,16 +393,15 @@ export function resolveThreadPanelPullRequestAction(
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
   if (checks === "pending") return null;
-  return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
+  return canPerformPullRequestAction(detail, "merge") &&
+    allowedPullRequestMergeMethods(detail).length > 0
+    ? "merge"
+    : null;
 }
-
-// One saved order for the Summary comments and the Timeline, kept across pull requests.
-export const PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY = "t3code:pull-request-comment-order:v1";
-export const PullRequestCommentOrderSchema = Schema.Literals(["newest", "oldest"]);
 
 export function orderPullRequestComments<T extends { readonly createdAt: string }>(
   comments: ReadonlyArray<T>,
-  order: typeof PullRequestCommentOrderSchema.Type,
+  order: "newest" | "oldest",
 ): ReadonlyArray<T> {
   return order === "newest" ? comments.toReversed() : comments;
 }
@@ -421,29 +429,57 @@ function instant(iso: string): number {
   return Date.parse(iso);
 }
 
+export function newestPullRequestCommitAt(
+  commits: ReadonlyArray<PullRequestCommit>,
+): string | null {
+  let newest: string | null = null;
+  let newestAt = Number.NEGATIVE_INFINITY;
+  for (const commit of commits) {
+    const at = instant(commit.committedDate);
+    if (Number.isNaN(at) || at <= newestAt) continue;
+    newest = commit.committedDate;
+    newestAt = at;
+  }
+  return newest;
+}
+
+export function isPullRequestVerdictStale(at: string, newestCommitAt: string | null): boolean {
+  if (newestCommitAt === null) return false;
+  const verdictAt = instant(at);
+  const commitAt = instant(newestCommitAt);
+  return !Number.isNaN(verdictAt) && !Number.isNaN(commitAt) && verdictAt < commitAt;
+}
+
 interface PullRequestReviewOutcomeEntry {
   readonly key: string;
   readonly actor: PullRequestActor | null;
   readonly outcome: PullRequestReviewOutcome;
+  readonly at: string;
   readonly stale: boolean;
 }
 
 export function latestPullRequestReviewOutcomes(
-  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers">,
+  comments: ReadonlyArray<PullRequestComment>,
+  commits: ReadonlyArray<PullRequestCommit> = [],
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
-  return pullRequestReviewerEntries(activity).flatMap((review) => {
-    const outcome = pullRequestReviewOutcome(review.reviewState);
-    return outcome === null
-      ? []
-      : [
-          {
-            key: review.author?.login ?? `ghost:${review.id}`,
-            actor: review.author,
-            outcome,
-            stale: review.outdated,
-          },
-        ];
-  });
+  const newestCommitAt = newestPullRequestCommitAt(commits);
+  const latest = new Map<string, PullRequestReviewOutcomeEntry>();
+  for (const comment of comments) {
+    const outcome = pullRequestReviewOutcome(comment.reviewState);
+    if (outcome === null) continue;
+    const login = comment.author?.login ?? `ghost:${comment.id}`;
+    const current = latest.get(login);
+    // Hosts can return reviews out of order.
+    if (current !== undefined && instant(current.at) > instant(comment.createdAt)) continue;
+    latest.set(login, {
+      key: login,
+      actor: comment.author,
+      outcome,
+      at: comment.createdAt,
+      stale: isPullRequestVerdictStale(comment.createdAt, newestCommitAt),
+    });
+  }
+  return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");
 }
 
 export function resolvePullRequestViewerReview(input: {
@@ -632,18 +668,36 @@ export function pullRequestConversationItemComments(
   return item.kind === "comment" ? [item.comment] : [item.root, ...item.replies];
 }
 
+export function isPullRequestCommentFinished(
+  comment: PullRequestComment,
+  thread?: PullRequestConversationThread,
+): boolean {
+  return (
+    thread?.isResolved === true || pullRequestReviewOutcome(comment.reviewState) === "dismissed"
+  );
+}
+
+function isPullRequestVerdict(reviewState: string | null): boolean {
+  const outcome = pullRequestReviewOutcome(reviewState);
+  return outcome === "approved" || outcome === "changes-requested";
+}
+
 export function filterPullRequestConversationItems(
   items: ReadonlyArray<PullRequestConversationItem>,
   filter: { readonly bots: boolean; readonly resolved: boolean },
-  provider?: PullRequestDetail["provider"],
 ): ReadonlyArray<PullRequestConversationItem> {
-  return items.filter((item) => {
-    if (!filter.resolved && item.kind === "thread" && item.thread.isResolved) return false;
+  return items.filter((item) =>
     // Matching any member keeps the finding beside a human reply to a bot.
-    return pullRequestConversationItemComments(item).some((comment) =>
-      matchesPullRequestCommentFilter(comment, filter, provider),
-    );
-  });
+    pullRequestConversationItemComments(item).some(
+      (comment) =>
+        // A bot's approval or change request is a verdict, not chatter.
+        (filter.bots ||
+          comment.author?.isBot !== true ||
+          isPullRequestVerdict(comment.reviewState)) &&
+        (filter.resolved ||
+          !isPullRequestCommentFinished(comment, item.kind === "thread" ? item.thread : undefined)),
+    ),
+  );
 }
 
 export function pagePullRequestConversationItems(
@@ -691,7 +745,6 @@ export type PullRequestLinkSubject =
       readonly author: PullRequestActor | null;
       readonly createdAt: string;
       readonly reviewState: string | null;
-      readonly approvalConfirmed: boolean | undefined;
       readonly excerpt: string | null;
       /** Read from the body without its code, as the comment itself is laid out. */
       readonly direction: TextDirection | undefined;
@@ -731,16 +784,6 @@ function markdownExcerpt(
         prose.push(value);
       }
     }
-    // A task list item keeps its tick, as the comment shows it. The x is no word, so it does not
-    // vote on the direction.
-    if (
-      node.type === "element" &&
-      node.tagName === "input" &&
-      node.properties.type === "checkbox"
-    ) {
-      words.push(node.properties.checked ? "[x]" : "[ ]");
-      prose.push(node.properties.checked ? "[·]" : "[ ]");
-    }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
     if (block || (node.type === "element" && node.tagName === "img")) {
       words.push(" ");
@@ -776,7 +819,6 @@ function markdownExcerpt(
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
         if (
           marker &&
-          !isEscapedAlertQuote(node) &&
           (/[\r\n]$/.test(marker[0]) ||
             paragraph?.children.length === 1 ||
             isMarkdownHardBreak(paragraph?.children[1]))
@@ -844,10 +886,10 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    approvalConfirmed: comment?.approvalConfirmed,
+    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
     ...markdownExcerpt(
       found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
     ),
   };
 }
@@ -871,7 +913,7 @@ export function buildPullRequestTimeline(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  const events = [
+  return [
     {
       id: "created",
       at: detail.createdAt,
@@ -992,8 +1034,10 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ];
-  return orderByTime(events, (event) => event.at, true);
+  ]
+    .map((event) => ({ event, timestamp: instant(event.at) || 0 }))
+    .sort((left, right) => right.timestamp - left.timestamp)
+    .map(({ event }) => event);
 }
 
 const FINDING_LIMIT = 20;
@@ -1539,7 +1583,7 @@ export function buildAddSelectionToAgentHandoff(input: {
   readonly request: string;
 }): FixFindingsHandoff {
   return {
-    prompt: input.request,
+    prompt: bounded(input.request),
     reviewComments: [
       pullRequestContextComment(input, []),
       {
@@ -1677,19 +1721,28 @@ export function checkoutFailureDescription(failure: unknown, m: M): string {
   );
 }
 
-export function resolveBaseFreshness(
-  detail: PullRequestActionSubject & Pick<PullRequestDetail, "behindBy">,
-): {
+export function resolveBaseFreshness(detail: {
+  readonly state: PullRequestState;
+  readonly mergeability: PullRequestMergeability;
+  readonly baseComparison?: PullRequestBaseComparison | undefined;
+  readonly behindBy?: number | undefined;
+  readonly capabilities: {
+    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
+  };
+  readonly viewerPermissions: {
+    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
+  };
+}): {
   readonly behindBy: number | null;
   readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
 } | null {
   if (detail.state !== "open" || detail.baseComparison !== "behind") return null;
   if (detail.mergeability !== "mergeable") return null;
+  const offered = detail.capabilities.updateMethods ?? [];
+  const allowed = detail.viewerPermissions.updateMethods ?? [];
   return {
     behindBy: detail.behindBy ?? null,
-    methods: canPerformPullRequestAction(detail, "update-branch")
-      ? allowedPullRequestUpdateMethods(detail)
-      : [],
+    methods: offered.filter((method) => allowed.includes(method)),
   };
 }
 
@@ -1709,6 +1762,20 @@ const ACTION_NEEDS_HOST_REFRESH: Record<PullRequestAction, boolean> = {
 
 export function pullRequestActionNeedsHostRefresh(action: PullRequestAction): boolean {
   return ACTION_NEEDS_HOST_REFRESH[action];
+}
+
+export function canDeletePullRequestBranch(
+  detail: Pick<PullRequestDetail, "state"> & {
+    readonly capabilities: Pick<PullRequestDetail["capabilities"], "actions" | "deleteBranch">;
+    readonly viewerPermissions: Pick<PullRequestDetail["viewerPermissions"], "actions">;
+  },
+): boolean {
+  return (
+    detail.state !== "open" &&
+    detail.capabilities.deleteBranch === true &&
+    detail.capabilities.actions.includes("delete-branch") &&
+    detail.viewerPermissions.actions.includes("delete-branch")
+  );
 }
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

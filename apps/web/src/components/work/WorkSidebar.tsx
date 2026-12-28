@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useMatches, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -14,13 +14,14 @@ import {
   SearchIcon,
   Undo2Icon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEventHandler, type ReactNode } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useShownThreadRouteTarget } from "~/hooks/useShownThreadRouteTarget";
 import { cn } from "~/lib/utils";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
@@ -36,13 +37,15 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { draggedTask, isTaskDrag } from "./dragTask";
 import { IncomingStatus } from "./IncomingStatus";
-import { projectOfChat, type ProjectView, type Work } from "./projects";
+import { InsideRows } from "./InsideRows";
+import { projectOfChat, sessionsInside, type ProjectView, type Work } from "./projects";
+import { RenameRow, RowButton, RowButtons, RowEnd, useGo } from "./RowParts";
 import { SourceLogo, TaskMark } from "./TaskSource";
+import { useRowMenu } from "./useRowMenu";
 import { useSettledTasks } from "./useSettledTasks";
 import { useTaskKeys } from "./useTaskKeys";
 import { useMachineName, useWork, useWorkActions } from "./useWork";
@@ -98,6 +101,8 @@ export function WorkSidebar() {
   ];
   useTaskKeys({ tasks, selectedKey: shown.taskKey });
   const isTaskShown = tasks.some((task) => task.key === shown.taskKey);
+  // A chat with a row of its own is marked there.
+  const openKey = tasks.some((task) => task.key === shown.chatKey) ? null : shown.chatKey;
   const rows = (some: ReadonlyArray<WorkTask>, isSmall = false) => (
     <SidebarMenu>
       {some.map((task) => (
@@ -106,6 +111,7 @@ export function WorkSidebar() {
           task={task}
           projects={projects}
           selected={task.key === shown.taskKey}
+          openKey={openKey}
           isSmall={isSmall}
         />
       ))}
@@ -168,6 +174,7 @@ export function WorkSidebar() {
                     view={view}
                     list={list}
                     selected={view.project.id === shown.projectId && !isTaskShown}
+                    openKey={openKey}
                   />
                 ))}
                 <SidebarMenuItem>
@@ -213,6 +220,7 @@ export function WorkSidebar() {
                     <SleepingTaskRow
                       key={task.key}
                       task={task}
+                      projects={projects}
                       nowMs={nowMs}
                       selected={task.key === shown.taskKey}
                     />
@@ -265,18 +273,11 @@ export function WorkSidebar() {
   );
 }
 
-/** Opens something, and puts the list away first where it covers the page. */
-function useGo() {
-  const { isMobile, setOpenMobile } = useSidebar();
-  return (open: () => unknown) => {
-    if (isMobile) setOpenMobile(false);
-    void open();
-  };
-}
-
 interface Shown {
   readonly taskKey: string | null;
   readonly projectId: string | null;
+  /** The chat on screen, or the side chat that is open next to it. */
+  readonly chatKey: string | null;
   readonly isNew: boolean;
   readonly isNewProject: boolean;
   readonly isBacklog: boolean;
@@ -289,9 +290,14 @@ function useShown(work: Work): Shown {
   });
   const search = useSearch({ strict: false });
   const { shownTarget } = useShownThreadRouteTarget();
+  const threadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
+  const panel = useRightPanelStore((state) =>
+    selectActiveRightPanelSurface(state.byThreadKey, threadRef),
+  );
   const none = {
     taskKey: null,
     projectId: null,
+    chatKey: null,
     isNew: false,
     isNewProject: false,
     isBacklog: false,
@@ -303,16 +309,21 @@ function useShown(work: Work): Shown {
     return {
       taskKey: task?.key ?? key,
       projectId: search.project ?? task?.project?.id ?? null,
+      chatKey: null,
       isNew: isOther.every((value) => value === undefined),
       isNewProject: search.newProject !== undefined,
       isBacklog: search.backlog === true,
     };
   }
-  if (shownTarget?.kind === "server") {
-    const key = scopedThreadKey(shownTarget.threadRef);
+  if (threadRef !== null) {
+    const key = scopedThreadKey(threadRef);
     const task = taskOfThread(work.list, key);
     const project = projectOfChat(work, key)?.project.id ?? task?.project?.id ?? null;
-    return { ...none, taskKey: task?.key ?? null, projectId: project };
+    const beside =
+      panel?.kind === "thread"
+        ? scopedThreadKey(scopeThreadRef(threadRef.environmentId, panel.threadId))
+        : key;
+    return { ...none, taskKey: task?.key ?? null, projectId: project, chatKey: beside };
   }
   if (shownTarget?.kind === "draft") {
     const { draftId } = shownTarget;
@@ -399,36 +410,6 @@ function TaskSection(props: {
   );
 }
 
-/** The end of a row: its mark, or room for `buttons` buttons while they show. */
-function RowEnd(props: { readonly buttons: 1 | 2 | 3; readonly children?: ReactNode }) {
-  return (
-    <>
-      <span className="flex shrink-0 group-focus-within/menu-item:hidden group-hover/menu-item:hidden group-has-data-popup-open/menu-item:hidden empty:hidden not-pointer-fine:me-6">
-        {props.children}
-      </span>
-      <span
-        aria-hidden
-        className={cn(
-          "hidden shrink-0 group-focus-within/menu-item:block group-hover/menu-item:block group-has-data-popup-open/menu-item:block not-pointer-fine:hidden!",
-          { 1: "w-5", 2: "w-11", 3: "w-17" }[props.buttons],
-        )}
-      />
-    </>
-  );
-}
-
-function RowButtons({ children }: { readonly children: ReactNode }) {
-  return (
-    <div className="absolute inset-y-0 end-0.5 flex items-center opacity-0 group-hover/menu-item:opacity-100 focus-within:opacity-100 has-data-popup-open:opacity-100 not-pointer-fine:opacity-100">
-      {children}
-    </div>
-  );
-}
-
-/** A small button at the end of a row. Without a mouse only the menu is there. */
-const rowButton = "size-6 [&>svg]:size-3.5";
-const mouseButton = `${rowButton} not-pointer-fine:hidden`;
-
 function RowMenu(props: {
   readonly label: string;
   readonly tooltip: string;
@@ -441,10 +422,10 @@ function RowMenu(props: {
     <Menu>
       <MenuTrigger
         render={
-          <SidebarHeaderIconButton
+          <RowButton
             label={props.label}
             tooltip={props.tooltip}
-            className={props.isMouseOnly ? mouseButton : rowButton}
+            isMouseOnly={props.isMouseOnly}
             disabled={props.disabled}
           />
         }
@@ -489,6 +470,7 @@ function ProjectRow(props: {
   readonly view: ProjectView;
   readonly list: Work["list"];
   readonly selected: boolean;
+  readonly openKey: string | null;
 }) {
   const gt = useGT();
   const go = useGo();
@@ -496,62 +478,70 @@ function ProjectRow(props: {
   const { view } = props;
   const { id, name } = view.project;
   const line = useProjectLine(view);
+  const inside = sessionsInside(view);
+  const isInsideOpen = inside.some(({ key }) => key === props.openKey);
   return (
-    <SidebarMenuItem>
-      <TaskDrop list={props.list} onDrop={(task) => void actions.addToProject(task, view.project)}>
-        <SidebarMenuButton
-          size="lg"
-          isActive={props.selected}
-          onClick={() => go(() => actions.openProject(id))}
+    <>
+      <SidebarMenuItem>
+        <TaskDrop
+          list={props.list}
+          onDrop={(task) => void actions.addToProject(task, view.project)}
         >
-          <ProjectStatusMark status={view.status} />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span
-              className={cn("truncate", view.status !== "done" && "text-sidebar-foreground")}
-              dir="auto"
-            >
-              {name}
+          <SidebarMenuButton
+            size="lg"
+            isActive={props.selected && !isInsideOpen}
+            onClick={() => go(() => actions.openProject(id))}
+          >
+            <ProjectStatusMark status={view.status} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span
+                className={cn("truncate", view.status !== "done" && "text-sidebar-foreground")}
+                dir="auto"
+              >
+                {name}
+              </span>
+              <span className="truncate text-xs font-normal tabular-nums">{line}</span>
             </span>
-            <span className="truncate text-xs font-normal tabular-nums">{line}</span>
-          </span>
-          <RowEnd buttons={3} />
-        </SidebarMenuButton>
-      </TaskDrop>
-      <RowButtons>
-        <RowMenu
-          label={gt`More for ${{ project: name }}`}
-          tooltip={gt`More`}
-          icon={<EllipsisIcon />}
-        >
-          <MenuItem onClick={() => go(() => actions.openMain(view))}>
-            <T>Open the main chat</T>
-          </MenuItem>
-          <PrioritySub
-            level={view.priority}
-            onPick={(level) => actions.setProjectPriority(id, level)}
-          />
-        </RowMenu>
-        <RowMenu
-          label={gt`Snooze ${{ project: name }}`}
-          tooltip={gt`Snooze`}
-          icon={<ClockIcon />}
-          isMouseOnly
-        >
-          <SnoozeItems
-            onSnooze={(until) => actions.snoozeProject(id, until)}
-            onSomethingNew={() => actions.snoozeProject(id, null)}
-          />
-        </RowMenu>
-        <SidebarHeaderIconButton
-          label={gt`Close ${{ project: name }}`}
-          tooltip={gt`Close this project`}
-          className={mouseButton}
-          onClick={() => void actions.closeProject(view)}
-        >
-          <CheckIcon />
-        </SidebarHeaderIconButton>
-      </RowButtons>
-    </SidebarMenuItem>
+            <RowEnd buttons={3} />
+          </SidebarMenuButton>
+        </TaskDrop>
+        <RowButtons>
+          <RowMenu
+            label={gt`More for ${{ project: name }}`}
+            tooltip={gt`More`}
+            icon={<EllipsisIcon />}
+          >
+            <MenuItem onClick={() => go(() => actions.openMain(view))}>
+              <T>Open the main chat</T>
+            </MenuItem>
+            <PrioritySub
+              level={view.priority}
+              onPick={(level) => actions.setProjectPriority(id, level)}
+            />
+          </RowMenu>
+          <RowMenu
+            label={gt`Snooze ${{ project: name }}`}
+            tooltip={gt`Snooze`}
+            icon={<ClockIcon />}
+            isMouseOnly
+          >
+            <SnoozeItems
+              onSnooze={(until) => actions.snoozeProject(id, until)}
+              onSomethingNew={() => actions.snoozeProject(id, null)}
+            />
+          </RowMenu>
+          <RowButton
+            label={gt`Close ${{ project: name }}`}
+            tooltip={gt`Close this project`}
+            isMouseOnly
+            onClick={() => void actions.closeProject(view)}
+          >
+            <CheckIcon />
+          </RowButton>
+        </RowButtons>
+      </SidebarMenuItem>
+      <InsideRows sessions={inside} openKey={props.openKey} />
+    </>
   );
 }
 
@@ -559,6 +549,7 @@ function TaskRow(props: {
   readonly task: WorkTask;
   readonly projects: ReadonlyArray<ProjectView>;
   readonly selected: boolean;
+  readonly openKey: string | null;
   /** A small task has one line. What it waits for is a mark at its end. */
   readonly isSmall: boolean;
 }) {
@@ -574,93 +565,122 @@ function TaskRow(props: {
   // A main chat stays open with its project, so only what a person wrote can be done here.
   const canFinish = task.project?.isMain !== true || task.reason === "message";
   const isOpen = task.group !== "done" && task.group !== "away";
+  const chat = task.kind === "thread" ? task.main : null;
+  const [isRenaming, setIsRenaming] = useState(false);
+  const openMenu = useRowMenu({
+    chat,
+    task,
+    projects: props.projects,
+    onRename: () => setIsRenaming(true),
+  });
+  // Those of a project are under the project, and what is done needs no list of them.
+  const inside =
+    task.kind === "thread" && task.project === null && isOpen
+      ? [...task.sideSessions, ...task.helpers]
+      : [];
+  const isInsideOpen = inside.some(({ key }) => key === props.openKey);
+  if (isRenaming && chat !== null) {
+    return (
+      <RenameRow
+        title={task.title}
+        onSave={(title) => void actions.renameChat(chat, title)}
+        onClose={() => setIsRenaming(false)}
+      />
+    );
+  }
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        size={isSmall ? "default" : "lg"}
-        isActive={props.selected}
-        onClick={() => go(() => actions.openTask(task))}
-      >
-        {isSmall ? <SmallMark task={task} /> : <TaskMark task={task} />}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cn("truncate", isOpen && "text-sidebar-foreground")} dir="auto">
-            {task.title}
-          </span>
-          {isSmall ? null : (
-            <span
-              className={cn(
-                "truncate text-xs font-normal",
-                task.reason === "failed" && "text-destructive-foreground",
-              )}
-            >
-              {isUrgent(task) ? (
-                <>
-                  <span className="font-medium text-destructive-foreground">
-                    {m(PRIORITY_LABEL.urgent)}
-                  </span>
-                  {" · "}
-                </>
-              ) : null}
-              {machine === null ? note : `${machine} · ${note}`}
-            </span>
-          )}
-        </span>
-        <RowEnd buttons={isOpen && task.kind !== "item" && canFinish ? 3 : 2}>
-          {isSmall ? <SmallTaskMark task={task} /> : null}
-        </RowEnd>
-      </SidebarMenuButton>
-      <RowButtons>
-        <RowMenu
-          label={gt`More for ${{ task: task.title }}`}
-          tooltip={gt`More`}
-          icon={<EllipsisIcon />}
+    <>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          size={isSmall ? "default" : "lg"}
+          isActive={props.selected && !isInsideOpen}
+          onClick={() => go(() => actions.openTask(task))}
+          onContextMenu={openMenu}
         >
-          <MenuItem onClick={() => go(() => actions.openDetails(task))}>
-            <T>Details</T>
-          </MenuItem>
-          <TaskPlaceItems task={task} projects={props.projects} />
-        </RowMenu>
-        {task.kind === "item" || !isOpen ? null : (
+          {isSmall ? <SmallMark task={task} /> : <TaskMark task={task} />}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className={cn("truncate", isOpen && "text-sidebar-foreground")} dir="auto">
+              {task.title}
+            </span>
+            {isSmall ? null : (
+              <span
+                className={cn(
+                  "truncate text-xs font-normal",
+                  task.reason === "failed" && "text-destructive-foreground",
+                )}
+              >
+                {isUrgent(task) ? (
+                  <>
+                    <span className="font-medium text-destructive-foreground">
+                      {m(PRIORITY_LABEL.urgent)}
+                    </span>
+                    {" · "}
+                  </>
+                ) : null}
+                {machine === null ? note : `${machine} · ${note}`}
+              </span>
+            )}
+          </span>
+          <RowEnd buttons={isOpen && task.kind !== "item" && canFinish ? 3 : 2}>
+            {isSmall ? <SmallTaskMark task={task} /> : null}
+          </RowEnd>
+        </SidebarMenuButton>
+        <RowButtons>
           <RowMenu
-            label={gt`Snooze ${{ task: task.title }}`}
-            tooltip={isAsking ? gt`Answer the agent first` : gt`Snooze`}
-            icon={<ClockIcon />}
-            disabled={isAsking}
-            isMouseOnly
+            label={gt`More for ${{ task: task.title }}`}
+            tooltip={gt`More`}
+            icon={<EllipsisIcon />}
           >
-            <SnoozeItems
-              environmentId={task.kind === "thread" ? task.main.thread.environmentId : undefined}
-              onSnooze={(until) => void actions.snooze(task, until)}
-            />
+            <MenuItem onClick={() => go(() => actions.openDetails(task))}>
+              <T>Details</T>
+            </MenuItem>
+            <TaskPlaceItems task={task} projects={props.projects} />
           </RowMenu>
-        )}
-        {canFinish && isOpen ? (
-          <SidebarHeaderIconButton
-            label={gt`Mark ${{ task: task.title }} done`}
-            tooltip={isAsking ? gt`Answer the agent first` : gt`Done`}
-            className={mouseButton}
-            aria-disabled={isAsking}
-            onClick={() => {
-              if (!isAsking) void actions.finishTask(task);
-            }}
-          >
-            <CheckIcon />
-          </SidebarHeaderIconButton>
-        ) : null}
-        {isOpen || task.kind === "incoming" ? null : (
-          <SidebarHeaderIconButton
-            label={gt`${{ task: task.title }} is not done yet`}
-            tooltip={gt`Not done yet`}
-            className={mouseButton}
-            onClick={() =>
-              task.kind === "item" ? actions.reopenItem(task.item.id) : void actions.bringBack(task)
-            }
-          >
-            <Undo2Icon />
-          </SidebarHeaderIconButton>
-        )}
-      </RowButtons>
-    </SidebarMenuItem>
+          {task.kind === "item" || !isOpen ? null : (
+            <RowMenu
+              label={gt`Snooze ${{ task: task.title }}`}
+              tooltip={isAsking ? gt`Answer the agent first` : gt`Snooze`}
+              icon={<ClockIcon />}
+              disabled={isAsking}
+              isMouseOnly
+            >
+              <SnoozeItems
+                environmentId={task.kind === "thread" ? task.main.thread.environmentId : undefined}
+                onSnooze={(until) => void actions.snooze(task, until)}
+              />
+            </RowMenu>
+          )}
+          {canFinish && isOpen ? (
+            <RowButton
+              label={gt`Mark ${{ task: task.title }} done`}
+              tooltip={isAsking ? gt`Answer the agent first` : gt`Done`}
+              isMouseOnly
+              aria-disabled={isAsking}
+              onClick={() => {
+                if (!isAsking) void actions.finishTask(task);
+              }}
+            >
+              <CheckIcon />
+            </RowButton>
+          ) : null}
+          {isOpen || task.kind === "incoming" ? null : (
+            <RowButton
+              label={gt`${{ task: task.title }} is not done yet`}
+              tooltip={gt`Not done yet`}
+              isMouseOnly
+              onClick={() =>
+                task.kind === "item"
+                  ? actions.reopenItem(task.item.id)
+                  : void actions.bringBack(task)
+              }
+            >
+              <Undo2Icon />
+            </RowButton>
+          )}
+        </RowButtons>
+      </SidebarMenuItem>
+      <InsideRows sessions={inside} openKey={props.openKey} />
+    </>
   );
 }
 
@@ -708,12 +728,18 @@ function SleepingRow(props: {
   readonly selected: boolean;
   readonly onOpen: () => void;
   readonly onWake: () => void;
+  readonly onContextMenu?: MouseEventHandler;
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="lg" isActive={props.selected} onClick={props.onOpen}>
+      <SidebarMenuButton
+        size="lg"
+        isActive={props.selected}
+        onClick={props.onOpen}
+        onContextMenu={props.onContextMenu}
+      >
         {props.icon}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate" dir="auto">
@@ -732,14 +758,13 @@ function SleepingRow(props: {
         <RowEnd buttons={1} />
       </SidebarMenuButton>
       <RowButtons>
-        <SidebarHeaderIconButton
+        <RowButton
           label={gt`Bring back ${{ name: props.name }}`}
           tooltip={gt`Bring back now`}
-          className={rowButton}
           onClick={props.onWake}
         >
           <AlarmClockIcon />
-        </SidebarHeaderIconButton>
+        </RowButton>
       </RowButtons>
     </SidebarMenuItem>
   );
@@ -772,12 +797,30 @@ function SleepingProjectRow(props: {
 
 function SleepingTaskRow(props: {
   readonly task: WorkTask;
+  readonly projects: ReadonlyArray<ProjectView>;
   readonly nowMs: number;
   readonly selected: boolean;
 }) {
   const go = useGo();
-  const { bringBack, openDetails, openIncoming } = useWorkActions();
+  const { bringBack, openDetails, openIncoming, renameChat } = useWorkActions();
   const { task } = props;
+  const chat = task.kind === "thread" ? task.main : null;
+  const [isRenaming, setIsRenaming] = useState(false);
+  const openMenu = useRowMenu({
+    chat,
+    task,
+    projects: props.projects,
+    onRename: () => setIsRenaming(true),
+  });
+  if (isRenaming && chat !== null) {
+    return (
+      <RenameRow
+        title={task.title}
+        onSave={(title) => void renameChat(chat, title)}
+        onClose={() => setIsRenaming(false)}
+      />
+    );
+  }
   if (task.kind === "item") return null;
   return (
     <SleepingRow
@@ -787,6 +830,7 @@ function SleepingTaskRow(props: {
       nowMs={props.nowMs}
       selected={props.selected}
       onOpen={() => go(() => openDetails(task))}
+      onContextMenu={openMenu}
       onWake={() => (task.kind === "thread" ? void bringBack(task) : openIncoming(task.item))}
     />
   );

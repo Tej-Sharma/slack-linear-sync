@@ -1,9 +1,16 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { projectionFor } from "../shared.ts";
-import { assertTurnInterruptMidToolOutput } from "./shared_output.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  TURN_INTERRUPT_MID_TOOL_PROMPT,
+} from "../shared.ts";
 
 function frameType(frame: unknown): unknown {
   return typeof frame === "object" && frame !== null ? Reflect.get(frame, "type") : undefined;
@@ -22,9 +29,24 @@ export function assertTurnInterruptMidToolPiOutput(
   assert.isAtLeast(toolStartIndex, 0, "Pi must record the bash tool starting");
   assert.isAbove(abortIndex, toolStartIndex, "Stop must abort after the tool started");
 
-  assertTurnInterruptMidToolOutput(result, transcript);
-
+  assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["interrupted"] });
   const projection = projectionFor(result, transcript.scenario);
+  assertSemanticProjectionIntegrity(projection);
+  assertVisibleTurnItemsMirrorLocalTurnItems(projection);
+  assertTurnItemTypes(projection, [
+    "user_message",
+    "command_execution",
+    "run_interrupt_request",
+    "run_interrupt_result",
+  ]);
+  assertUserMessagesInclude(projection, [TURN_INTERRUPT_MID_TOOL_PROMPT]);
+
+  const commandItem = projection.turnItems.find((item) => item.type === "command_execution");
+  assert.isDefined(commandItem);
+  assert.include(commandItem.input, "node -e");
+  assert.equal(commandItem.status, "interrupted");
+  const interruptResult = projection.turnItems.find((item) => item.type === "run_interrupt_result");
+  assert.equal(interruptResult?.status, "interrupted");
   assert.deepEqual(
     projection.providerTurns.map((turn) => turn.status),
     ["interrupted"],

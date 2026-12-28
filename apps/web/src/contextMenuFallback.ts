@@ -1,4 +1,4 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { type M, mSource, msg } from "gt-react";
 
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
@@ -171,6 +171,11 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "M3 5a2 2 0 0 0 2 2h3" } },
     { tag: "path", attrs: { d: "M3 3v13a2 2 0 0 0 2 2h3" } },
+  ],
+  signal: [
+    { tag: "path", attrs: { d: "M5 20v-4" } },
+    { tag: "path", attrs: { d: "M12 20v-9" } },
+    { tag: "path", attrs: { d: "M19 20V5" } },
   ],
   "text-search": [
     { tag: "path", attrs: { d: "M21 5H3" } },

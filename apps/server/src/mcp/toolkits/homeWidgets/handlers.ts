@@ -1,5 +1,4 @@
-import type { HomeWidgetError } from "@t3tools/contracts/homeWidget";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpFailure, type HomeWidgetError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as HomeWidgets from "../../../homeWidgets.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

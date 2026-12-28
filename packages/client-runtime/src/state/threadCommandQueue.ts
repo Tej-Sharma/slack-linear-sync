@@ -1,10 +1,11 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -71,10 +72,7 @@ export function applyPendingThreadUpdates(
   return {
     ...snapshot,
     threads: snapshot.threads.map((thread) =>
-      (byThread.get(thread.id) ?? []).reduce(
-        (current, update) => ThreadShellUpdates.applyOnce(update, current, update.apply),
-        thread,
-      ),
+      (byThread.get(thread.id) ?? []).reduce((current, update) => update.apply(current), thread),
     ),
   };
 }

@@ -1,15 +1,15 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetail,
-  PullRequestDetailView,
-  PullRequestReviewThread,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  ProjectId,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type PullRequestDetailView,
+  type PullRequestReviewThread,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
@@ -159,19 +159,12 @@ describe("review verdicts", () => {
     });
 
     expect(
-      latestPullRequestReviewOutcomes({
-        commits: [],
-        comments: [
-          {
-            ...review("reset", "sasha", "APPROVED", "2026-07-04T00:00:00Z"),
-            approvalConfirmed: false,
-          },
-          review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
-          review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
-          review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
-          review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
-        ],
-      }).map((entry) => [entry.actor?.login, entry.outcome]),
+      latestPullRequestReviewOutcomes([
+        review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
+        review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
+        review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
+        review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
+      ]).map((entry) => [entry.actor?.login, entry.outcome]),
     ).toEqual([
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
@@ -180,7 +173,7 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
-  it("puts the later-listed event first at equal instants with different UTC offsets", () => {
+  it("keeps source order at equal instants with different UTC offsets", () => {
     const commit = TIMELINE_SOURCE.commits[0]!;
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -191,7 +184,7 @@ describe("pull request timeline", () => {
         { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
       ],
     });
-    expect(events.map((e) => e.id)).toEqual(["c", "b", "a", "created"]);
+    expect(events.map((e) => e.id)).toEqual(["c", "a", "b", "created"]);
   });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
@@ -534,8 +527,7 @@ describe("asking about a change rather than working on it", () => {
     isDraft: false,
   };
 
-  it("puts the reader's whole request in the composer and the selected lines in chips", () => {
-    const request = `what is this for? ${"x".repeat(1_000)}`;
+  it("puts the reader's request in the composer and the selected lines in chips", () => {
     const comment = {
       id: "pull-request-selection:page.tsx:12:18",
       sectionId: "pull-request:42",
@@ -544,15 +536,15 @@ describe("asking about a change rather than working on it", () => {
       startIndex: 11,
       endIndex: 17,
       rangeLabel: "L12-L18",
-      text: request,
+      text: "what is this for?",
       diff: "+const answer = 42;",
     };
     const handoff = buildAddSelectionToAgentHandoff({
       ...base,
       comment,
-      request,
+      request: "what is this for?",
     });
-    expect(handoff.prompt).toBe(request);
+    expect(handoff.prompt).toBe("what is this for?");
     expect(handoff.reviewComments.map((entry) => entry.filePath)).toEqual([
       "PR #42",
       "apps/web/src/page.tsx",
@@ -1230,7 +1222,7 @@ describe("pullRequestLinkSubject", () => {
       id: "c5",
       kind: "issue-comment",
       author: null,
-      body: "Looks good :tada: :warning: but keep `:tada:` in code.",
+      body: "Looks good :tada: but keep `:tada:` in code.",
       createdAt: "2026-12-01T00:00:00Z",
       url,
       path: null,
@@ -1243,7 +1235,7 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(subject).toMatchObject({
       kind: "comment",
-      excerpt: "Looks good 🎉 ⚠\u{fe0f} but keep :tada: in code.",
+      excerpt: "Looks good 🎉 but keep :tada: in code.",
     });
     expect(
       pullRequestLinkSubject(url, {
@@ -1321,47 +1313,5 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
-  });
-
-  it("keeps task list markers in a linked comment's excerpt, as the comment shows them", () => {
-    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
-    const subject = pullRequestLinkSubject(url, {
-      comments: [
-        {
-          id: "c5",
-          kind: "issue-comment",
-          author: null,
-          body: "- [x] Ran the tests\n- [ ] Update the docs",
-          createdAt: "2026-12-01T00:00:00Z",
-          url,
-          path: null,
-          reviewState: null,
-        },
-      ],
-      reviewThreads: [],
-      commits: [],
-    });
-    expect(subject).toMatchObject({ excerpt: "[x] Ran the tests [ ] Update the docs" });
-  });
-
-  it("does not let a task list tick decide an excerpt's direction", () => {
-    const url = "https://github.com/acme/app/pull/7#issuecomment-6";
-    const subject = pullRequestLinkSubject(url, {
-      comments: [
-        {
-          id: "c6",
-          kind: "issue-comment",
-          author: null,
-          body: "- [x] مراجعة",
-          createdAt: "2026-12-01T00:00:00Z",
-          url,
-          path: null,
-          reviewState: null,
-        },
-      ],
-      reviewThreads: [],
-      commits: [],
-    });
-    expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
   });
 });

@@ -2,12 +2,11 @@ import type {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListResult,
-} from "@t3tools/contracts/pullRequest";
+} from "@t3tools/contracts";
 import {
-  sortPullRequestsByRecency,
+  comparePullRequestsByRecency,
   type EnvironmentPullRequestEntry,
 } from "@t3tools/client-runtime/pull-request-list-merge";
-import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import type { PullRequestTabStatusSeed } from "~/components/RightPanelTabs";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
@@ -15,6 +14,7 @@ import {
   filterPullRequestsByInvolvement,
   groupPullRequestsByInvolvement,
   matchesPullRequestFilters,
+  matchesPullRequestQuery,
   partitionPullRequestsWithPriority,
   pullRequestEntryKey,
   pullRequestEntryViewer,
@@ -74,7 +74,7 @@ export function pullRequestGroups({
   const entries = (() => {
     const narrowedEntries = narrowRows(known);
     if (text.length === 0) {
-      return sortPullRequestsByRecency(narrowedEntries);
+      return narrowedEntries.toSorted(comparePullRequestsByRecency);
     }
     // Host text searches cover fields absent from rows, so do not narrow their matches locally.
     // Filter text locally while results are pending or when the host has no text search.

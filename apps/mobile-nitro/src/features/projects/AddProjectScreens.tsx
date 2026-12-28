@@ -40,13 +40,14 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import { CommandId, ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+  CommandId,
+  type EnvironmentId,
+  ProjectId,
+  type SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type Ref, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -62,22 +63,16 @@ import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  readEnvironmentScope,
-  serverEnvironment,
-  useEnvironmentScope,
-} from "../../state/server.ts";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
-import { environmentProjects } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { Note, SettingsPage } from "../settings/controls.tsx";
+import { Note, SettingsPage, Switch } from "../settings/controls.tsx";
 import {
   type AddProjectEnvironment,
   addProjectEnvironmentsAtom,
@@ -292,11 +287,6 @@ export function AddProjectRepositoryScreen() {
   const params = useRoute().params as AddProjectRoutes["AddProjectRepository"];
   const environment = useEnvironmentFromParam(params.environmentId);
   const source = parseAddProjectRemoteSource(params.source);
-  const discovery = useAtomValue(
-    environment === null || source !== "url"
-      ? NO_RESULT
-      : sourceControlEnvironment.discovery({ environmentId: environment.environmentId, input: {} }),
-  );
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -313,12 +303,7 @@ export function AddProjectRepositoryScreen() {
     setError(null);
     const provider = addProjectRemoteSourceProvider(source);
     if (!provider) {
-      const remoteUrl = normalizePastedCloneUrl(input, {
-        discovery: AsyncResult.getOrElse(discovery, () => null),
-        settings: appAtomRegistry.get(serverEnvironment.configValueAtom(environment.environmentId))
-          ?.settings,
-        projects: appAtomRegistry.get(environmentProjects.projectsAtom),
-      });
+      const remoteUrl = normalizePastedCloneUrl(input);
       navigation.push("AddProjectDestination", {
         environmentId: environment.environmentId,
         remoteUrl,
@@ -1062,16 +1047,7 @@ export function AddProjectNewScreen() {
                     ? getNewProjectRepository(publishTarget, pathPreview)
                     : (publishTarget.owner ?? publishTarget.definition.label)
                 }
-                accessory={
-                  <Switch
-                    inRow
-                    value={publishes}
-                    accessibilityTitle={m(
-                      msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
-                    )}
-                    onChange={setPublishes}
-                  />
-                }
+                accessory={<Switch value={publishes} onChange={setPublishes} />}
                 onPress={() => setPublishes((current) => !current)}
               />
               {publishes && publishTargets.length > 1

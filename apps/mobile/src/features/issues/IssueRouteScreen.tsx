@@ -14,9 +14,9 @@ import type {
   IssueReaction,
   IssueState,
   IssueSummary,
-} from "@t3tools/contracts/issue";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -36,11 +36,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
-import {
-  closedAgo,
-  formatCompactRelativeTime,
-  openedAgo,
-} from "@t3tools/client-runtime/relative-time";
+import { relativeTime } from "../../lib/time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
@@ -182,9 +178,21 @@ function IssueIdentity(props: {
         </Text>
         <Text className="shrink text-right text-2xs text-foreground-muted" numberOfLines={1}>
           {issue.closedAt ? (
-            <RelativeTime timestamp={issue.closedAt} sentence={closedAgo} />
+            <T>
+              Closed{" "}
+              <Var>
+                <RelativeTime timestamp={issue.closedAt} />
+              </Var>{" "}
+              ago
+            </T>
           ) : (
-            <RelativeTime timestamp={issue.createdAt} sentence={openedAgo} />
+            <T>
+              Opened{" "}
+              <Var>
+                <RelativeTime timestamp={issue.createdAt} />
+              </Var>{" "}
+              ago
+            </T>
           )}
         </Text>
       </View>
@@ -386,7 +394,7 @@ function IssueCommentCard(props: {
           </Text>
         ) : null}
         <Text className="text-2xs text-foreground-tertiary">
-          {formatCompactRelativeTime(comment.createdAt, messages)}
+          {relativeTime(comment.createdAt, undefined, messages)}
         </Text>
       </View>
       <PullRequestMarkdown markdown={comment.body} />
@@ -468,7 +476,7 @@ function IssueEventRow({
         )}
       </Text>
       <Text className="text-2xs text-foreground-tertiary">
-        {formatCompactRelativeTime(event.createdAt, messages)}
+        {relativeTime(event.createdAt, undefined, messages)}
       </Text>
     </View>
   );

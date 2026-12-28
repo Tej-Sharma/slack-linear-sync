@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed, isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -188,6 +188,8 @@ export interface ThreadTask extends WorkTaskBase {
   readonly chats: ReadonlyArray<WorkSession>;
   /** The task's other agents: its other chats, and the side chats of all of them. */
   readonly sideSessions: ReadonlyArray<WorkSession>;
+  /** Agents its chats started for themselves. They report to their chat, so they move nothing. */
+  readonly helpers: ReadonlyArray<WorkSession>;
   /** The session `reason` is about, which can be a side chat. */
   readonly reasonSession: WorkSession;
   /** What came in about this task, newest first. */
@@ -287,7 +289,7 @@ export function finishBlocker({ chats }: ThreadTask): "asks" | "running" | null 
   return open.some(({ state }) => RUNNING.has(state)) ? "running" : null;
 }
 
-function activityAt(thread: EnvironmentThreadShell): string {
+export function activityAt(thread: EnvironmentThreadShell): string {
   const run = thread.latestRun;
   return (
     run?.completedAt ??
@@ -470,6 +472,26 @@ export function projectOfItem(
   return ref === undefined ? null : lookup.projectOfRef.get(ref)!;
 }
 
+/** For a chat that came from another computer: the chats it was before, the last one first. */
+function earlierChats(threads: ReadonlyArray<EnvironmentThreadShell>) {
+  const movedFrom = new Map(
+    threads.flatMap((thread) => {
+      const { handoff } = thread;
+      if (handoff?.state !== "departed") return [];
+      return [[scopedThreadKey(scopeThreadRef(handoff.environmentId, handoff.threadId)), thread]];
+    }),
+  );
+  return (thread: EnvironmentThreadShell): ReadonlyArray<EnvironmentThreadShell> => {
+    const earlier: EnvironmentThreadShell[] = [];
+    let before = movedFrom.get(threadKeyOf(thread));
+    while (before !== undefined && before !== thread && !earlier.includes(before)) {
+      earlier.push(before);
+      before = movedFrom.get(threadKeyOf(before));
+    }
+    return earlier;
+  };
+}
+
 /** Finds the page a chat belongs to. Chats with the same page are one task. */
 function pageFinder(
   input: Parameters<typeof buildWorkList>[0],
@@ -486,19 +508,26 @@ function pageFinder(
       return mark.draft === null || ticket == null ? [] : [[mark.draft.threadId, ticket] as const];
     }),
   );
+  const earlier = earlierChats(input.threads);
+  /** What is known about a chat stays with it when it moves to another computer. */
+  const found = <A>(
+    thread: EnvironmentThreadShell,
+    find: (chat: EnvironmentThreadShell) => A | null,
+  ) => [thread, ...earlier(thread)].map(find).find((value) => value !== null) ?? null;
   const byTicket = (thread: EnvironmentThreadShell) => {
     const { own, pullRequests } = ticketsOf(thread, teams);
     // A chat with pull requests for several tickets is about none of them in particular.
     const ticket =
-      startedFrom.get(thread.id) ??
+      found(thread, ({ id }) => startedFrom.get(id) ?? null) ??
       own[0] ??
       (pullRequests.length === 1 ? pullRequests[0] : undefined);
     return ticket === undefined ? null : ticketPageId(ticket);
   };
-  const byHand = (thread: EnvironmentThreadShell) => {
-    const key = threadKeyOf(thread);
-    return pageOfChat.get(thread.id) ?? byChat.get(thread.id) ?? (pageIds.has(key) ? key : null);
-  };
+  const byHand = (thread: EnvironmentThreadShell) =>
+    found(thread, (chat) => {
+      const key = threadKeyOf(chat);
+      return pageOfChat.get(chat.id) ?? byChat.get(chat.id) ?? (pageIds.has(key) ? key : null);
+    });
   // A page can be older than the ticket: other chats on that ticket then join the page.
   const moved = new Map<string, string>();
   for (const thread of input.threads) {
@@ -665,6 +694,7 @@ export function buildWorkList(input: {
   const listed = new Set(listedThreads.map(threadKeyOf));
   const lookup = projectLookup(input);
   const sidesByRoot = new Map<string, WorkSession[]>();
+  const helpersByRoot = new Map<string, WorkSession[]>();
   for (const thread of input.threads) {
     const key = threadKeyOf(thread);
     const isHelper =
@@ -679,12 +709,10 @@ export function buildWorkList(input: {
     if (!isSession || thread.archivedAt !== null || listed.has(key)) continue;
     const root = rootKeyOf(thread, byKey, listed);
     if (root === null) continue;
-    // Outside a project, the agents a chat started for itself are its own business.
-    if (isHelper && !lookup.isMainChat(byKey.get(root)!)) continue;
     const session = { key, thread, state: sessionState(thread) };
-    const sides = sidesByRoot.get(root);
-    if (sides) sides.push(session);
-    else sidesByRoot.set(root, [session]);
+    const isOwnHelper = isHelper && !lookup.isMainChat(byKey.get(root)!);
+    const byRoot = isOwnHelper ? helpersByRoot : sidesByRoot;
+    byRoot.set(root, [...(byRoot.get(root) ?? []), session]);
   }
 
   const groups: Record<WorkGroup, WorkTask[]> = {
@@ -745,6 +773,7 @@ export function buildWorkList(input: {
       main,
       chats,
       sideSessions: activeFirst([...chats.filter((chat) => chat !== main), ...sidesOf(chats)]),
+      helpers: activeFirst(chats.flatMap(({ key }) => helpersByRoot.get(key) ?? [])),
       incoming: [],
       priority: pickedPriority(page, startedPriority(page, part, lookup)),
       project: part,
@@ -768,6 +797,7 @@ export function buildWorkList(input: {
           main: agent,
           chats: [agent],
           sideSessions: [],
+          helpers: [],
           project: part && { ...part, isMain: false, goal },
           pageId: agentPageId,
           page: pages.get(agentPageId) ?? null,
@@ -1140,6 +1170,34 @@ export const agentsOf = (task: ThreadTask): ReadonlyArray<WorkSession> => [
   task.main,
   ...task.sideSessions,
 ];
+
+const LIVE_SHOWN = 6;
+
+/** Whoever started it hears when it finishes, so the user does not have to. */
+const reportsToChat = ({ thread }: WorkSession) =>
+  thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+
+const isLive = (session: WorkSession) =>
+  !isSettled(session) &&
+  (RUNNING.has(session.state) ||
+    STOPPED.has(session.state) ||
+    (session.state === "finished" && !reportsToChat(session)));
+
+/**
+ * The agents and side chats to list under a task or a project: what works or needs the user, and
+ * the one on screen. `quiet` are the other side chats that are still open, so none gets lost.
+ */
+export function rowsInside(sessions: ReadonlyArray<WorkSession>, openKey: string | null) {
+  const live = sessions.filter(isLive);
+  const first = new Set(live.slice(0, LIVE_SHOWN));
+  const shown = sessions.filter((session) => first.has(session) || session.key === openKey);
+  const quiet = sessions.filter(
+    (session) =>
+      !shown.includes(session) &&
+      (isLive(session) || (!isSettled(session) && !reportsToChat(session))),
+  );
+  return { shown, quiet };
+}
 
 export function startOfDayMs(nowMs: number): number {
   return new Date(nowMs).setHours(0, 0, 0, 0);

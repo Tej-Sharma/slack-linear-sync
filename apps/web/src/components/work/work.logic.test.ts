@@ -1,6 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -13,6 +13,7 @@ import {
   mergeSharedWork,
   pruneMarks,
   pruneWorkItems,
+  rowsInside,
   searchAfterTask,
   settledTasks,
   smallTasks,
@@ -27,6 +28,7 @@ import {
   type SharedWork,
   type WorkItem,
   type WorkList,
+  type WorkSession,
 } from "./work.logic";
 import { emptyPage, type Priority, type TaskPage } from "./taskPage";
 import {
@@ -603,4 +605,79 @@ describe("a task called done while its agent works", () => {
       running: ["working a"],
     });
   });
+});
+
+describe("the rows under a task", () => {
+  const rows = (threads: ReadonlyArray<EnvironmentThreadShell>, openKey: string | null = null) => {
+    const task = allWorkTasks(build(threads)).find(({ title }) => title === "main");
+    if (task?.kind !== "thread") throw new Error("no task");
+    const { shown, quiet } = rowsInside([...task.sideSessions, ...task.helpers], openKey);
+    const names = (sessions: ReadonlyArray<WorkSession>) =>
+      sessions.map(({ thread }) => thread.title).toSorted();
+    return { shown: names(shown), quiet: names(quiet) };
+  };
+  const agent = startedBy("main", "mcp");
+
+  it("are what works, what needs the user, and what is on screen", () => {
+    const threads = [
+      running("main"),
+      running("agent works", agent),
+      running("agent asks", { ...agent, hasPendingUserInput: true }),
+      chat("agent finished", { ...agent, lastVisitedAt: at(9) }),
+      running("side works", sideOf("main")),
+      chat("side answered", { ...sideOf("main"), lastVisitedAt: at(9) }),
+      chat("side read", sideOf("main")),
+      chat("side closed", { ...sideOf("main"), settledOverride: "settled" }),
+      running("of T3 itself", startedBy("main", "provider")),
+    ];
+    const live = ["agent asks", "agent works", "side answered", "side works"];
+    expect(rows(threads)).toEqual({ shown: live, quiet: ["side read"] });
+    expect(rows(threads, "mac-1:side read")).toEqual({
+      shown: [...live, "side read"].toSorted(),
+      quiet: [],
+    });
+    expect(rows(threads, "mac-1:agent finished").shown).toContain("agent finished");
+  });
+
+  it("stay few when many agents work, and none is lost", () => {
+    const many = Array.from({ length: 9 }, (_, index) => running(`agent ${index}`, agent));
+    const { shown, quiet } = rows([running("main"), ...many]);
+    expect([shown.length, quiet.length]).toEqual([6, 3]);
+  });
+
+  it("do not move the task: an agent that asks reports to its chat", () => {
+    const asks = running("agent", { ...agent, hasPendingUserInput: true });
+    expect(summary(build([running("main"), asks]))).toEqual({ running: ["working main"] });
+  });
+});
+
+it("keeps the priority and the ticket of a chat that moved to another computer", () => {
+  const elsewhere = EnvironmentId.make("mac-2");
+  const moved = (from: string, to: string) => [
+    chat(from, {
+      handoff: {
+        state: "departed",
+        handoffId: from,
+        environmentId: elsewhere,
+        label: "Laptop",
+        threadId: ThreadId.make(to),
+      },
+    }),
+    running(to, { environmentId: elsewhere }),
+  ];
+  const list = buildWorkList({
+    threads: [...moved("a", "thread:import:a"), ...moved("b", "thread:import:b")],
+    items: [],
+    delegatedUnderParent: new Set(),
+    pages: [{ ...emptyPage("mac-1:a"), priority: { level: "high" } }],
+    incoming: [ticket("ABC-7", { priority: "urgent" })],
+    marks: [mark("linear:ABC-7", { draft: { draftId: "d", threadId: "b" } })],
+    nowMs: NOW,
+    dayStartMs: startOfDayMs(NOW),
+  });
+  expect(list.running.map(({ title, priority }) => [title, priority]).toSorted()).toEqual([
+    ["thread:import:a", "high"],
+    ["thread:import:b", "urgent"],
+  ]);
+  expect(list.new).toEqual([]);
 });

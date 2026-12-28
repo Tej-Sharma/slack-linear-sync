@@ -1,8 +1,11 @@
-import type { DesktopBridge, DesktopServerExposureState } from "@t3tools/contracts/ipc";
-import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import type {
+  AdvertisedEndpoint,
+  DesktopBridge,
+  DesktopServerExposureState,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";

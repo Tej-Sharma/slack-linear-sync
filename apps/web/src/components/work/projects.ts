@@ -1,5 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
@@ -304,6 +303,10 @@ export const workingCount = ({ goals, others }: ProjectView) =>
   [...goals.map(({ session }) => session), ...others].filter(
     (session) => session !== null && RUNNING.has(session.state) && session.state !== "offline",
   ).length;
+
+/** The agents and side chats of a project, without its main chat. */
+export const sessionsInside = ({ goals, others }: ProjectView): ReadonlyArray<WorkSession> =>
+  [...goals.map(({ session }) => session), ...others].filter((session) => session !== null);
 
 /** The project a chat belongs to, for the way back to its page. */
 export function projectOfChat(work: Work, key: string): ProjectView | null {

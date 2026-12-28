@@ -1,7 +1,9 @@
-import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentPreviewOpenUrl } from "@t3tools/contracts/environmentHttp";
-import type { BrowserLinkTarget } from "@t3tools/contracts/settings";
+import {
+  AuthPreviewOperateScope,
+  type BrowserLinkTarget,
+  EnvironmentPreviewOpenUrl,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
@@ -13,9 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import * as Argument from "effect/cli/Argument";
-import * as Command from "effect/cli/Command";
-import * as GlobalFlag from "effect/cli/GlobalFlag";
+import { Argument, Command, GlobalFlag } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -77,12 +77,11 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
   return home ? path.join(home, ".t3") : yield* resolveBaseDir(undefined);
 });
 
-// One `apt-cache policy` call for every name: each call loads the whole package cache, which takes about a second.
-const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: ReadonlyArray<string>) {
+const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const policy = yield* spawner
     .string(
-      ChildProcess.make("apt-cache", ["policy", ...names], {
+      ChildProcess.make("apt-cache", ["policy", name], {
         stdin: "ignore",
         stderr: "ignore",
         env: { LC_ALL: "C" },
@@ -90,20 +89,8 @@ const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: Readon
       }),
     )
     .pipe(Effect.orElseSucceed(() => ""));
-  const offered = new Set<string>();
-  let current: string | undefined;
-  for (const line of policy.split("\n")) {
-    const header = /^(\S+?)(?::\S+)?:$/.exec(line);
-    if (header) {
-      current = header[1];
-      continue;
-    }
-    const candidate = /^\s+Candidate:\s*(\S+)/.exec(line)?.[1];
-    if (current !== undefined && candidate !== undefined && candidate !== "(none)") {
-      offered.add(current);
-    }
-  }
-  return offered;
+  const candidate = /Candidate:\s*(\S+)/.exec(policy)?.[1];
+  return candidate !== undefined && candidate !== "(none)";
 });
 
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
@@ -265,11 +252,8 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       }
 
       if (missing.length > 0) {
-        const offered = yield* aptOffered(
-          PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).flat(),
-        );
-        const packages = PreviewBrowserHost.DEBIAN_PACKAGES.map(
-          (names) => names.find((name) => offered.has(name)) ?? names[0]!,
+        const packages = yield* Effect.forEach(PreviewBrowserHost.DEBIAN_PACKAGES, (names) =>
+          Effect.findFirst(names, aptOffers).pipe(Effect.map(Option.getOrElse(() => names[0]!))),
         );
         yield* runStep("install the browser's libraries", "apt-get", [
           "install",
