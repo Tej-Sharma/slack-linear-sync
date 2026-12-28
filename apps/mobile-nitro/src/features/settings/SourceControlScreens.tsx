@@ -22,13 +22,16 @@ import {
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
-import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+  type ProjectId,
+  type SourceControlSignInPrompt,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type * as Atom from "effect/reactivity/Atom";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -46,10 +49,9 @@ import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
@@ -169,7 +171,6 @@ function IntegrationRow(props: {
         <Switch
           value={props.toggle.value}
           disabled={props.toggle.disabled}
-          accessibilityTitle={props.label}
           onChange={props.toggle.onChange}
         />
       ) : null}
@@ -313,7 +314,7 @@ function EnvironmentProviders(props: {
   }
   const setOffered = (kind: string, value: boolean) => {
     setFailure(null);
-    return runAtomCommand(
+    void runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
       {

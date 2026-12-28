@@ -2,6 +2,7 @@ import {
   ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
+  TrimmedNonEmptyString,
   type AcpRegistryManagedBinaryUninstallInput,
   type AcpRegistryManagedBinaryUninstallResult,
   type AcpRegistryPrepareInput,
@@ -9,8 +10,7 @@ import {
   type AcpRegistrySearchInput,
   type AcpRegistrySearchResult,
   type AcpRegistryDistribution as AcpRegistryDistributionKind,
-} from "@t3tools/contracts/acpRegistry";
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+} from "@t3tools/contracts";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -2073,7 +2073,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     function* (input) {
       const { index: registry } = yield* recentRegistry();
       const ranked = [];
-      // Agents whose npm or uv is missing stay listed; `prepare` reports the missing runner.
+      const managerAvailability = new Map<string, boolean>();
       for (const agent of registry.agents) {
         const distribution = resolveAcpRegistryDistribution({
           agent,
@@ -2082,6 +2082,15 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
         const rank = searchRank(agent, input.query);
         if (distribution === undefined || rank === undefined) continue;
+        const packageManager = packageManagerFor(distribution.kind);
+        if (packageManager !== undefined) {
+          let available = managerAvailability.get(packageManager);
+          if (available === undefined) {
+            available = (yield* resolveExecutable(packageManager, hostEnvironment)) !== undefined;
+            managerAvailability.set(packageManager, available);
+          }
+          if (!available) continue;
+        }
         ranked.push({ agent, distribution, rank });
       }
       ranked.sort(

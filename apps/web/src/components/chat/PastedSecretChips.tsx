@@ -1,8 +1,7 @@
 import {
-  pastedSecretNameProblem,
+  detectPastedSecret,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -21,8 +20,6 @@ export type PastedKey = {
   readonly name: string;
   readonly value: string;
   readonly text: string;
-  /** Saved by reading this through a secret provider; `value` then holds the reference text. */
-  readonly reference?: SecretReference;
 };
 
 interface PastedSecretChipsProps {
@@ -56,9 +53,7 @@ export function PastedSecretChips(props: PastedSecretChipsProps) {
               }
             >
               <Icon aria-hidden className="text-warning-foreground" />
-              <span dir="auto" className="max-w-[min(55vw,14rem)] truncate">
-                {item.name}
-              </span>
+              <span className="max-w-[min(55vw,14rem)] truncate">{item.name}</span>
               <ChevronDownIcon aria-hidden />
             </PopoverTrigger>
             <PopoverPopup
@@ -84,13 +79,12 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
   const [revealed, setRevealed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [name, setName] = useState(item.name);
-  const trimmedName = name.trim();
   const canRename =
-    trimmedName !== item.name &&
-    pastedSecretNameProblem(trimmedName, [
-      ...props.savedNames,
-      ...props.items.map((key) => key.name),
-    ]) === null;
+    name !== item.name &&
+    /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) &&
+    !detectPastedSecret(name) &&
+    !props.savedNames.includes(name) &&
+    !props.items.some((key) => key.name === name);
   if (confirming)
     return (
       <div className="space-y-2 text-xs">
@@ -129,16 +123,16 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
             if (event.key === "Enter") {
               event.preventDefault();
               event.stopPropagation();
-              if (canRename) props.onRename(item.id, trimmedName);
+              if (canRename) props.onRename(item.id, name);
             }
           }}
         />
-        {trimmedName !== item.name ? (
+        {name !== item.name ? (
           <Button
             type="button"
             size="xs"
             disabled={!canRename || busy}
-            onClick={() => props.onRename(item.id, trimmedName)}
+            onClick={() => props.onRename(item.id, name)}
           >
             <T>Rename</T>
           </Button>

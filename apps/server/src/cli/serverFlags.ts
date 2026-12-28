@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema";
-import * as Argument from "effect/cli/Argument";
-import * as Flag from "effect/cli/Flag";
+import { Argument, Flag } from "effect/cli";
 
 import type { RuntimeMode } from "../config.ts";
 

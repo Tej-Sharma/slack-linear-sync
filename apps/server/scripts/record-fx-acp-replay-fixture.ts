@@ -6,8 +6,7 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts";
 import { FxSettings } from "@t3tools/provider-fx/settings";
 import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapter } from "@t3tools/provider-fx/testing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -27,6 +26,7 @@ import type * as EffectAcpProtocol from "effect-acp/protocol";
 import { ACP_PROTOCOL } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
@@ -180,7 +180,7 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
 }
 
 /** Replaces T3-owned request content. User prompt text, clientCapabilities, and _meta stay. */
-function normalizeOutboundFrame(frame: Record<string, unknown>) {
+function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
   const params = isRecord(frame.params) ? frame.params : undefined;
   if (params === undefined) return frame;
   switch (frame.method) {
@@ -203,14 +203,7 @@ function normalizeOutboundFrame(frame: Record<string, unknown>) {
     case "session/prompt": {
       if (!Array.isArray(params.prompt)) return frame;
       const prompt = params.prompt.filter(
-        // Replay rebuilds the runtime notes, which name the model and effort the prompt ran with.
-        (part) =>
-          !(
-            isRecord(part) &&
-            part.type === "text" &&
-            typeof part.text === "string" &&
-            part.text.startsWith("<runtime_info>")
-          ),
+        (part) => !(isRecord(part) && part.type === "text" && part.text === runtimeInstructions),
       );
       return {
         ...frame,
@@ -282,6 +275,7 @@ function normalizeEntries(input: {
   readonly workspace: string;
   readonly home: string;
   readonly user: string;
+  readonly runtimeInstructions: string;
   readonly skillNames: ReadonlyArray<string>;
   readonly gatewayApiKey?: string;
 }): Array<ProviderReplayEntry> {
@@ -320,7 +314,7 @@ function normalizeEntries(input: {
     if (entry.type === "runtime_exit" || !isRecord(entry.frame)) return entry;
     const frame =
       entry.type === "expect_outbound"
-        ? normalizeOutboundFrame(entry.frame)
+        ? normalizeOutboundFrame(entry.frame, input.runtimeInstructions)
         : normalizeInboundFrame(entry.frame);
     return {
       ...entry,
@@ -493,6 +487,10 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
         ...(recorderEnv.AI_GATEWAY_API_KEY === undefined
           ? {}
           : { gatewayApiKey: Redacted.value(recorderEnv.AI_GATEWAY_API_KEY) }),
+        runtimeInstructions: buildRuntimeInstructions({
+          harness: "fx",
+          model: variant.modelSelection.model,
+        }),
       }),
       { type: "runtime_exit", status: closedCleanly ? "success" : "cancelled" } as const,
     ],

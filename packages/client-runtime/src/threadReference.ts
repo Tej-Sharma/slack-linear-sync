@@ -1,6 +1,8 @@
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  ComposerContextClipboardFragment,
+  ScopedThreadRef,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 

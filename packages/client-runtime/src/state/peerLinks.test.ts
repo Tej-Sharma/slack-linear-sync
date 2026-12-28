@@ -1,14 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts/orchestrationV2";
 import {
+  EnvironmentId,
   PeerLinkThreadReadError,
+  WS_METHODS,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadStreamItem,
   type PeerLinkSubscribeThreadInput,
   type PeerLinkSummary,
-} from "@t3tools/contracts/peerLink";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -18,10 +16,8 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import * as TestClock from "effect/testing/TestClock";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { TestClock } from "effect/testing";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";

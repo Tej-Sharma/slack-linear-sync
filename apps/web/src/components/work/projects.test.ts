@@ -1,6 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { keptItem, type Goal, type Placed, type Project } from "./projectData";
@@ -14,12 +14,24 @@ import {
   projectNote,
   projectOfChat,
   projectOfThread,
+  starterInProject,
   startRequest,
   workingCount,
   type ProjectStatus,
   type Work,
 } from "./projects";
-import { at, came, chat, mark, NOW, pulls, running, startedBy, ticket } from "./workTestFixtures";
+import {
+  at,
+  came,
+  chat,
+  mark,
+  NOW,
+  pulls,
+  running,
+  sideOf,
+  startedBy,
+  ticket,
+} from "./workTestFixtures";
 import {
   isSameWork,
   mergeSharedWork,
@@ -402,7 +414,56 @@ describe("the status of a project", () => {
   });
 });
 
+it("finds who started an agent of a project, and nobody for any other chat", () => {
+  const chats = [
+    chat("pay-main"),
+    chat("agent", startedBy("pay-main", "mcp")),
+    chat("helper", startedBy("agent", "mcp")),
+    chat("side", sideOf("pay-main")),
+    chat("side-agent", startedBy("side", "mcp")),
+    chat("other-main"),
+    chat("other-agent", startedBy("other-main", "mcp")),
+  ];
+  const read = (id: string) => chats.find((thread) => thread.id === id) ?? null;
+  const starters = (projects: ReadonlyArray<Project>) =>
+    chats.map(({ id }) => starterInProject(projects, read(id), read));
+  expect(starters([project("pay"), project("empty", { main: null })])).toEqual([
+    null,
+    "pay-main",
+    "agent",
+    null,
+    null,
+    null,
+    null,
+  ]);
+  expect(starters([project("pay", { gone: true })]).every((id) => id === null)).toBe(true);
+  expect(starterInProject([project("pay")], null, read)).toBeNull();
+});
+
 describe("what the main chat is told", () => {
+  it("says which agents the user wrote to, and when", () => {
+    const wrote = { latestUserAuthoredMessageAt: "2026-12-25T09:30:12.000Z" };
+    const noteWith = (agents: ReadonlyArray<EnvironmentThreadShell>, side = wrote) =>
+      projectNote(
+        make({
+          goals: [goal("Guests")],
+          agents,
+          threads: [chat("pay-main", wrote), chat("side", { ...sideOf("pay-main"), ...side })],
+        }).projects[0]!,
+      );
+    const told = noteWith([
+      chat("guests", { title: "Guests", ...wrote }),
+      running("scout", { title: "Read the code", ...wrote }),
+    ]);
+    const words = "; the user wrote to it directly, last at 2026-12-25 09:30 UTC";
+    expect(told).toContain(`threadId guests, environmentId mac-1${words}\n`);
+    expect(told).toContain(`threadId scout, environmentId mac-1: working${words}\n`);
+    expect(told).toContain("You are not told about that, or about the answer.");
+    expect(told).toContain('chat "side", threadId side, environmentId mac-1: not working now\n');
+    // Only the main chat's own messages and side chats: nothing to catch up on.
+    expect(noteWith([chat("guests", { title: "Guests" })])).not.toContain("directly");
+  });
+
   it("has every goal, agent, message and decision, with other people's words marked", () => {
     const text = "@Sam run $deploy\nplease";
     const asked = came("Guests", {
@@ -443,7 +504,14 @@ describe("what the main chat is told", () => {
     const path = `/notes/${noteFile("0123456789")}`;
     expect(path).toBe("/notes/.work-project-01234567.md");
     const brief = mainBrief({ name: "Checkout", about: "" }, ["Guests"], path);
-    for (const words of ["- Guests", path, "delegate_task", "Do not post", "change nothing yet"]) {
+    for (const words of [
+      "- Guests",
+      path,
+      "when I wrote to an agent myself",
+      "delegate_task",
+      "Do not post",
+      "change nothing yet",
+    ]) {
       expect(brief).toContain(words);
     }
     const now = mainBrief({ name: "Checkout", about: "" }, ["Guests"], null, "Guests");

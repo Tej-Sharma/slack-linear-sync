@@ -2,13 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ProviderConsumeResetCreditInput,
-  ProviderConsumeResetCreditOutcome,
-  ServerProviderResetCredits,
-} from "@t3tools/contracts/providerUsageLimits";
+import {
+  AuthProvidersManageScope,
+  EnvironmentId,
+  type ProviderConsumeResetCreditInput,
+  type ProviderConsumeResetCreditOutcome,
+  type ServerProviderResetCredits,
+} from "@t3tools/contracts";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -96,14 +96,14 @@ export function ResetCredits(props: {
     environmentSession.sessionStateAtom(props.environmentId),
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
-    setBusyKey(choice.key);
+    setBusy(true);
     setStatus(null);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -111,7 +111,7 @@ export function ResetCredits(props: {
       { environmentId: props.environmentId, input: choice.input },
       { reportFailure: false },
     );
-    setBusyKey(null);
+    setBusy(false);
     setStatus(
       result._tag === "Success"
         ? (result.value.warning ?? mNow(OUTCOME_TEXT[result.value.outcome]))
@@ -130,11 +130,11 @@ export function ResetCredits(props: {
             {choice.availableCount > 0 && confirming !== choice.key ? (
               <PillButton
                 label={
-                  busyKey === choice.key
+                  busy
                     ? m(msg({ context: "reset credit is being used" })`Using…`)
                     : choice.actionLabel
                 }
-                disabled={busyKey !== null || !canManage}
+                disabled={busy || !canManage}
                 onPress={() => setConfirming(choice.key)}
               />
             ) : null}

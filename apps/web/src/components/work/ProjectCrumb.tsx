@@ -7,9 +7,12 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
-import { projectOfThread } from "./projects";
+import { projectOfThread, type ProjectView } from "./projects";
 import { useWork } from "./useWork";
+import { useProjectNotes } from "./useWorkEffects";
 import { useProjects } from "./workStore";
+
+const NO_VIEWS: ReadonlyArray<ProjectView> = [];
 
 /** The way back from a chat to the page of its project. Other chats do not have it. */
 export function ProjectCrumb(props: { readonly chatKey: string; readonly threadId: string }) {
@@ -22,6 +25,8 @@ function Crumb({ chatKey, threadId }: { readonly chatKey: string; readonly threa
   const navigate = useNavigate();
   const work = useWork();
   const view = projectOfThread(work, chatKey, threadId);
+  // The list writes the notes too, but it can be off screen while the user talks to an agent.
+  useProjectNotes(view === null ? NO_VIEWS : [view]);
   if (view === null) return null;
   const { id, name } = view.project;
   return (

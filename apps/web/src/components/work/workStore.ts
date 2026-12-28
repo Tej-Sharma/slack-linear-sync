@@ -3,7 +3,7 @@ import {
   runAtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
@@ -88,6 +88,9 @@ export function useTaskPages() {
 export function useProjects() {
   return useLocalStorage(PROJECTS_KEY, NO_PROJECTS, Projects);
 }
+
+/** The projects as they are now, for what happens outside of a render. */
+export const readProjects = () => readLocalStorageValue(PROJECTS_KEY, NO_PROJECTS, Projects);
 
 export function useGoals() {
   return useLocalStorage(GOALS_KEY, NO_GOALS, Goals);
@@ -244,7 +247,7 @@ async function syncShared(home: Computer, incoming: IncomingAnswer) {
     items: readLocalStorageValue(ITEMS_KEY, NO_ITEMS, WorkItems),
     marks: readLocalStorageValue(MARKS_KEY, NO_MARKS, IncomingMarks),
     pages: readLocalStorageValue(PAGES_KEY, NO_PAGES, TaskPages),
-    projects: readLocalStorageValue(PROJECTS_KEY, NO_PROJECTS, Projects),
+    projects: readProjects(),
     goals: readLocalStorageValue(GOALS_KEY, NO_GOALS, Goals),
     placed: readLocalStorageValue(PLACED_KEY, NO_PLACED, PlacedItems),
   };

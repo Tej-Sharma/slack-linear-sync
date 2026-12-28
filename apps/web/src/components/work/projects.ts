@@ -1,4 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
 import {
@@ -323,6 +324,26 @@ export function projectOfThread(work: Work, chatKey: string, threadId: string): 
   );
 }
 
+type Lineage = Pick<EnvironmentThreadShell, "lineage">;
+
+/** The chat that started this one as an agent, when the main chat of a project is above it. */
+export function starterInProject(
+  projects: ReadonlyArray<Project>,
+  agent: Lineage | null,
+  read: (threadId: ThreadId) => Lineage | null,
+): ThreadId | null {
+  const mains = new Set(
+    projects.flatMap(({ gone, main }) => (gone === true || main === null ? [] : [main.threadId])),
+  );
+  const startedBy = (thread: Lineage | null) =>
+    thread?.lineage.relationshipToParent === "subagent" ? thread.lineage.parentThreadId : null;
+  const starter = startedBy(agent);
+  for (let above = starter; above !== null; above = startedBy(read(above))) {
+    if (mains.has(above)) return starter;
+  }
+  return null;
+}
+
 export function goalNamed(view: ProjectView, title: string): GoalView | null {
   const words = plainWords(title);
   return view.goals.find(({ goal }) => plainWords(goal.text) === words) ?? null;
@@ -384,31 +405,49 @@ const CAME_IN_NOTED = 20;
 const chatRef = ({ thread }: WorkSession) =>
   `chat "${asPlainWords(thread.title)}", threadId ${thread.id}, environmentId ${thread.environmentId}`;
 
+/** When the user last wrote to an agent. The main chat is not told, so its note says it. */
+const directlyAt = ({ thread }: WorkSession) =>
+  thread.lineage.sideChat === true ? null : (thread.latestUserAuthoredMessageAt ?? null);
+
 /** What the main chat has to know about its project. It only changes when the project does. */
 export function projectNote({ project, goals, others, cameIn, priority }: ProjectView): string {
   const minute = (at: string) => `${at.slice(0, 16).replace("T", " ")} UTC`;
   const section = (title: string, lines: ReadonlyArray<string>) =>
     lines.length === 0 ? [] : [`## ${title}\n${lines.join("\n")}`];
   const noted = cameIn.slice(0, CAME_IN_NOTED);
+  const directly = (session: WorkSession) => {
+    const at = directlyAt(session);
+    return at === null ? [] : [`the user wrote to it directly, last at ${minute(at)}`];
+  };
+  const isAnyDirect = [...goals.map(({ session }) => session), ...others].some(
+    (session) => session !== null && directlyAt(session) !== null,
+  );
   return `${[
     `# ${asPlainWords(project.name)}`,
     "The user's work window writes this file and keeps it up to date. Do not change it.",
     ...(project.about === "" ? [] : [`What it is for: ${asPlainWords(project.about)}`]),
     ...(priority === null ? [] : [`Priority: ${priority}`]),
+    ...(isAnyDirect
+      ? [
+          'The user also writes to agents directly. You are not told about that, or about the answer. Where a line below says so, read that chat with t3_thread_read before you plan with it or give it work. While it still works, send to it with mode "queue", or you are not told when it is done.',
+        ]
+      : []),
     ...section(
       `Goals, ${doneCount(goals)} of ${goals.length} done`,
       goals.map(({ goal, status, session }) =>
         [
           `- [${status === "done" ? "x" : " "}] ${asPlainWords(goal.text)}: ${STATUS_WORDS[status]}`,
-          ...(session === null ? [] : [chatRef(session)]),
+          ...(session === null ? [] : [chatRef(session), ...directly(session)]),
         ].join("; "),
       ),
     ),
     ...section(
       "Other chats and agents of this project",
-      others.map(
-        (session) =>
+      others.map((session) =>
+        [
           `- ${chatRef(session)}: ${RUNNING.has(session.state) ? "working" : "not working now"}`,
+          ...directly(session),
+        ].join("; "),
       ),
     ),
     ...section(
@@ -456,7 +495,7 @@ export function mainBrief(
     ...(notePath === null
       ? []
       : [
-          `My work window keeps a note about this project: ${notePath}\nIt has every goal and its agent, the other chats, what came in from Slack, Linear and GitHub, and what I decided. It changes while we talk, so read it again before you answer a question about the project or start an agent.`,
+          `My work window keeps a note about this project: ${notePath}\nIt has every goal and its agent, the other chats, what came in from Slack, Linear and GitHub, and what I decided. It also says when I wrote to an agent myself, because you are not told about that. It changes while we talk, so read it again before you answer a question about the project or start an agent.`,
         ]),
     "Start agents with delegate_task and give each one the exact words of its goal as title: that is how the window knows which goal it works on. Read what an agent did with t3_thread_read.",
     "Do not post or reply anywhere for me unless I say so.",

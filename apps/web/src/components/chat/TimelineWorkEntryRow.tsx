@@ -6,14 +6,12 @@ import {
   getQuestionTextPreview,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type OrchestrationV2ThreadReference,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
@@ -21,12 +19,10 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
-  workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
-  threadActionReference,
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
@@ -57,14 +53,16 @@ import {
 } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
-import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useThreadTitle } from "../../state/threadTitles";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomValue } from "@effect/atom-react";
-import * as Atom from "effect/reactivity/Atom";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -72,7 +70,6 @@ import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
-import { ThreadNameLink } from "./ThreadNameLink";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -92,12 +89,15 @@ import {
   workEntryRawCommand,
   buildToolCallExpandedBody,
   sliceThoughtPreviewSource,
-  thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET = Atom.make(null);
+const readShellTitle = (shell: { readonly title: string } | null) =>
+  shell === null ? null : shell.title.trim();
+const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
+  AsyncResult.getOrElse(result, () => null);
 
 export function useThreadReadTarget(
   entry: TimelineWorkEntry,
@@ -114,10 +114,24 @@ export function useThreadReadTarget(
     (environment) => environment?.connection.phase ?? null,
   );
   const connected = connectionPhase === "connected";
-  const knownTitle = useThreadTitle(canNavigate ? ref : null, sourceEnvironmentId);
+  const shellTitle = useAtomValue(
+    canNavigate && ref !== null ? environmentThreadShells.quietThreadShellAtom(ref) : NO_TARGET,
+    readShellTitle,
+  );
+  const titles = useEnvironmentQuerySelector(
+    canNavigate && ref && shellTitle === null && (!remote || connected)
+      ? orchestrationEnvironment.threadTitles({
+          environmentId: ref.environmentId,
+          input: { threadIds: [ref.threadId] },
+        })
+      : null,
+    readThreadTitles,
+  );
   if (target === null) return null;
   const { environmentId, threadId } = target.ref;
-  const title = knownTitle || target.title;
+  const lookedUpTitle = titles?.[threadId];
+  const title =
+    shellTitle || (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") || target.title;
   if (!title) return null;
   return {
     environmentId,
@@ -202,7 +216,9 @@ export function ThreadReadLabel({
     children: label.title,
   };
   const title = !linked ? (
-    <span className="min-w-0 truncate" dir={dir}>
+    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
+    // scroll container's text at the wrong offset, so this clips without scrolling.
+    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
@@ -338,19 +354,6 @@ type WorkEntryRowProps = {
   groupAnchorKey?: string;
 };
 
-/** The threads a row names: what a notice is about, who answered, or what a tool call acted on. */
-function rowRelatedThreads(
-  item: OrchestrationV2TurnItem | undefined,
-  environmentId: EnvironmentId,
-): ReadonlyArray<OrchestrationV2ThreadReference> {
-  if (item?.type === "notification") return item.threads ?? [];
-  const reference =
-    item?.type === "user_input_request"
-      ? item.answeredBy
-      : threadActionReference(item, environmentId);
-  return reference ? [reference] : [];
-}
-
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
@@ -382,7 +385,7 @@ export function ViewedImagesTimelineRow({
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.images.map(({ path, pending, dimensions }) => {
+      {row.images.map(({ path, pending }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
@@ -395,7 +398,6 @@ export function ViewedImagesTimelineRow({
             pending={pending}
             alt={image.alt}
             srcFragment={image.srcFragment}
-            knownSize={dimensions}
             workspaceRoot={workspaceRoot}
             maxHeightRem={10}
             onImageExpand={onImageExpand}
@@ -427,10 +429,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     workEntry.projectedItem?.item.type === "notification"
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
-  const canOpenThreads = use(SideThreadsOpenContext);
-  const relatedThreads = canOpenThreads
-    ? rowRelatedThreads(workEntry.projectedItem?.item, ctx.activeThreadEnvironmentId)
-    : [];
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
@@ -458,8 +456,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? gt`Thinking`
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
-  const thoughtPreview =
-    isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
@@ -473,15 +469,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
-  const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
-  // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
-  const threadNames =
-    item?.type === "notification"
-      ? splitThreadNames(previewText, relatedThreads)
-      : { parts: [previewText], unnamed: relatedThreads };
-  // Every name in the label is a link, so none may be cut off.
-  const wrapLabel = labelUncut || threadNames.parts.length > 1;
-  const selectableLabel = labelUncut || opensFileName;
+  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
+  const selectableLabel = wrapLabel || opensFileName;
   const commandNotice =
     !wrapLabel && item?.type === "notification" && item.summary === previewText
       ? commandNotificationLabel(item)
@@ -714,14 +703,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const accessibleDisplayText = showFailedIndicator
     ? gt`${{ label: accessiblePreview }}, tool call failed`
     : accessiblePreview;
-  const threadLink = (reference: OrchestrationV2ThreadReference) => (
-    <ThreadNameLink
-      key={`${reference.environmentId ?? ""}:${reference.threadId}`}
-      environmentId={ctx.activeThreadEnvironmentId}
-      reference={reference}
-      onOpenThread={ctx.onOpenThread}
-    />
-  );
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -792,12 +773,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 selectableLabel && "select-text!",
                 headingClass,
               )}
-              dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
             >
-              {thoughtPreview !== null ? (
+              {isReasoning && !expanded ? (
                 <ChatMarkdown
                   inline
-                  text={thoughtPreview}
+                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
@@ -816,14 +796,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
-                threadNames.parts.map((part) =>
-                  typeof part === "string" ? part : threadLink(part),
-                )
+                previewText
               )}
             </span>
             {answerPreview ? (
               <span
-                dir="auto"
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -835,27 +812,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             {mcpSignIn}
           </p>
         </div>
-      }
-      beside={
-        threadNames.unnamed.length === 0
-          ? undefined
-          : threadNames.unnamed.map((reference) => (
-              <span
-                key={`${reference.environmentId ?? ""}:${reference.threadId}`}
-                className="flex max-w-full min-w-0"
-              >
-                {item?.type === "user_input_request" ? (
-                  <span className="flex min-w-0 gap-1 text-muted-foreground">
-                    <T context="the thread's name follows">
-                      <span className="shrink-0">answered by</span>{" "}
-                      <Var>{threadLink(reference)}</Var>
-                    </T>
-                  </span>
-                ) : (
-                  threadLink(reference)
-                )}
-              </span>
-            ))
       }
       trailing={
         <>
@@ -925,7 +881,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             resource={viewedImage.resource}
             alt={viewedImage.alt}
             srcFragment={viewedImage.srcFragment}
-            knownSize={workEntryViewedImageDimensions(workEntry)}
             workspaceRoot={workspaceRoot}
             maxHeightRem={16}
             onImageExpand={expandImage}
@@ -990,7 +945,7 @@ function QuestionAnswerHistory({
   hidden,
   revealRef,
 }: {
-  answer: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
+  answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;

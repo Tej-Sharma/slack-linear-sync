@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent } from "react";
 
 import { useQuietThreadShells } from "~/state/entities";
 import { useWorkActions } from "./useWork";
-import type { Work } from "./projects";
+import type { ProjectView, Work } from "./projects";
 import { finishBlocker, isSettled, pruneMarks, pruneWorkItems, startOfDayMs } from "./work.logic";
 import { useIncoming, useIncomingMarks, usePlaced, useWorkItems, writeNote } from "./workStore";
 
@@ -11,7 +11,7 @@ export function useWorkEffects(work: Work, nowMs: number) {
   usePruneItems(startOfDayMs(nowMs), nowMs);
   useSettleFinished(work);
   useKeepWhatCameIn(work);
-  useProjectNotes(work);
+  useProjectNotes(work.projects);
 }
 
 function usePruneItems(dayStartMs: number, nowMs: number) {
@@ -75,7 +75,7 @@ function useKeepWhatCameIn({ projects }: Work) {
 }
 
 /** Keeps the note that a project's main chat reads up to date. */
-function useProjectNotes({ projects }: Work) {
+export function useProjectNotes(projects: ReadonlyArray<ProjectView>) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes files on the computers of the main chats, only when their text changed
   useEffect(() => {
     for (const view of projects) {

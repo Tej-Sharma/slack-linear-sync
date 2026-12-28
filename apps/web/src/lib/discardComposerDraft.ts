@@ -1,4 +1,4 @@
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 
 import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
@@ -6,8 +6,6 @@ import {
   type ComposerThreadTarget,
   composerDraftHasUserContent,
   composerTargetKey,
-  isFollowUpDraft,
-  markFollowUpDraft,
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
@@ -43,7 +41,6 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     .map(([logicalProjectKey]) => logicalProjectKey);
   const discardsSession = typeof target === "string";
 
-  const wasFollowUpDraft = isFollowUpDraft(target);
   const claim = ThreadUndo.begin("discard", key);
   // The composer may key attachments by the target or by its resolved draft id; a late
   // compression under either would recreate the draft.
@@ -107,7 +104,6 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           logicalProjectDraftThreadKeyByLogicalProjectKey,
         };
       });
-      if (wasFollowUpDraft) markFollowUpDraft(target);
       return AsyncResult.success(undefined);
     },
     commit: releaseDiscardedDraft,

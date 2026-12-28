@@ -1,6 +1,5 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -44,6 +43,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
       : null,
   );
 
+  const currentBranch = gitStatus.data?.refName ?? selectedThread?.branch ?? null;
   const currentWorktreePath = selectedThreadCwd;
   const branchPages = usePaginatedBranches({
     environmentId: selectedThread?.environmentId ?? null,
@@ -61,15 +61,11 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
   const branchesLoading =
     branchPages.data === null && branchPages.isPending && availableBranches.length === 0;
   const busy = gitState.gitOperationLabel !== null;
-  const currentBranch = resolveCheckoutBranch(
-    gitStatus.data,
-    availableBranches.find((branch) => branch.current)?.name ?? selectedThread?.branch ?? null,
-  );
 
   const [newBranchName, setNewBranchName] = useState("");
   const [worktreeBaseBranchOverride, setWorktreeBaseBranchOverride] = useState<string | null>(null);
   const worktreeBaseBranch =
-    worktreeBaseBranchOverride ?? currentBranch ?? selectedThread?.branch ?? "main";
+    worktreeBaseBranchOverride ?? (currentBranch === null ? "main" : currentBranch);
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranchName, setWorktreeBranchName] = useState("");
 
@@ -94,8 +90,6 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           value={newBranchName}
           onChangeText={setNewBranchName}
           placeholder="feature/mobile-polish"
-          autoCapitalize="none"
-          autoCorrect={false}
           accessibilityLabel={gt`New branch name`}
         />
         <SheetActionButton
@@ -104,7 +98,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           tone="primary"
           disabled={!canChangeThreadBranch || busy || newBranchName.trim().length === 0}
           onPress={() => {
-            const branch = sanitizeNewRefName(newBranchName);
+            const branch = sanitizeFeatureBranchName(newBranchName.trim());
             if (branch.length === 0) return;
             void gitActions.onCreateSelectedThreadBranch(branch).then((result) => {
               if (result === null || !navigation.isFocused()) return;
@@ -128,8 +122,6 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           value={worktreeBranchName}
           onChangeText={setWorktreeBranchName}
           placeholder="feature/mobile-thread"
-          autoCapitalize="none"
-          autoCorrect={false}
           accessibilityLabel={gt`Worktree branch name`}
         />
         <SheetActionButton
