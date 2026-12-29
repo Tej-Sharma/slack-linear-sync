@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
@@ -14,7 +14,9 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useClientSettings } from "~/hooks/useSettings";
+import { agentDraftKey } from "~/lib/projectAgentDraft";
 import { cn } from "~/lib/utils";
 import { environmentThreadDetails } from "~/state/threads";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
@@ -280,7 +282,7 @@ const onHover =
 
 function Goals({ view }: { readonly view: ProjectView }) {
   const gt = useGT();
-  const { addGoal } = useWorkActions();
+  const { addGoal, startAgent } = useWorkActions();
   const [showsDone, setShowsDone] = useState(false);
   const { goals } = view;
   const done = goals.filter(({ status }) => status === "done");
@@ -308,6 +310,10 @@ function Goals({ view }: { readonly view: ProjectView }) {
         label={gt`Add a goal`}
         placeholder={gt`Add a goal: one piece of work for one agent`}
         onAdd={(text) => void addGoal(view.project.id, text)}
+        action={{
+          label: <T>Start agent</T>,
+          onPick: (text) => void startAgent(view, text),
+        }}
       />
       {done.length === 0 ? null : (
         <>
@@ -347,6 +353,10 @@ function GoalRow({ view, entry }: { readonly view: ProjectView; readonly entry: 
   const actions = useWorkActions();
   const [isEditing, setIsEditing] = useState(false);
   const { goal, status, session } = entry;
+  const isUnsent = useComposerDraftStore(
+    (store) =>
+      session === null && store.getDraftSessionByLogicalProjectKey(agentDraftKey(goal.id)) !== null,
+  );
   const canStart = session === null && (status === "open" || status === "asked");
   const words = (
     <span className="flex min-w-0 flex-1 flex-col">
@@ -391,7 +401,11 @@ function GoalRow({ view, entry }: { readonly view: ProjectView; readonly entry: 
           {words}
         </button>
       )}
-      {status === "open" || status === "done" ? null : (
+      {isUnsent && status === "open" ? (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          <T>Not sent yet</T>
+        </span>
+      ) : status === "open" || status === "done" ? null : (
         <span className="shrink-0 text-xs text-muted-foreground">{m(GOAL_LABEL[status])}</span>
       )}
       {canStart ? (
@@ -399,10 +413,14 @@ function GoalRow({ view, entry }: { readonly view: ProjectView; readonly entry: 
           size="xs"
           variant="outline"
           disabled={status === "asked"}
-          aria-label={gt`Start an agent for ${{ goal: goal.text }}`}
+          aria-label={
+            isUnsent
+              ? gt`Open the agent for ${{ goal: goal.text }}`
+              : gt`Start an agent for ${{ goal: goal.text }}`
+          }
           onClick={() => void actions.startGoal(view, goal)}
         >
-          <T>Start</T>
+          {isUnsent ? <T>Open</T> : <T>Start</T>}
         </Button>
       ) : status === "needsYou" && session !== null ? (
         <Button
@@ -650,22 +668,35 @@ function AddLine(props: {
   readonly label: string;
   readonly placeholder: string;
   readonly onAdd: (text: string) => void;
+  /** A button at the end of the line, which gets what is typed in it. */
+  readonly action?: { readonly label: ReactNode; readonly onPick: (text: string) => void };
 }) {
   const [isAdding, setIsAdding] = useState(false);
+  const { action } = props;
   if (!isAdding) {
-    return (
+    const add = (
       <button
         type="button"
         onClick={() => setIsAdding(true)}
         className={cn(
           row,
           rowHover,
-          "cursor-pointer text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "min-w-0 flex-1 cursor-pointer text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )}
       >
         <PlusIcon aria-hidden className="size-4 shrink-0" />
         {props.label}
       </button>
+    );
+    return (
+      <div className="flex items-center gap-5">
+        {add}
+        {action === undefined ? null : (
+          <Button size="xs" variant="outline" onClick={() => action.onPick("")}>
+            {action.label}
+          </Button>
+        )}
+      </div>
     );
   }
   return (
@@ -681,6 +712,7 @@ function AddLine(props: {
           if (text !== "") props.onAdd(text);
         }}
         onCancel={() => setIsAdding(false)}
+        {...(action === undefined ? {} : { action })}
       />
     </div>
   );

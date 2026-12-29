@@ -2,8 +2,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-} from "@t3tools/contracts/auth";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";

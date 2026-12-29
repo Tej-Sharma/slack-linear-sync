@@ -178,28 +178,26 @@ private struct AgentActivityWidgetView: View {
                   .lineLimit(1)
               }
             } else {
-              AgentActivityRowLink(row: row) {
-                HStack(spacing: 7) {
-                  Text(row.threadTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                  Text(row.projectTitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                  Spacer(minLength: 8)
-                  Text(row.status)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(
-                      AgentPhaseStyle.color(
-                        row.phase,
-                        colorScheme: colorScheme,
-                        monochrome: monochrome
-                      )
+              HStack(spacing: 7) {
+                Text(row.threadTitle)
+                  .font(.system(size: 13, weight: .semibold))
+                  .foregroundStyle(.primary)
+                  .lineLimit(1)
+                Text(row.projectTitle)
+                  .font(.system(size: 11))
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(row.status)
+                  .font(.system(size: 11, weight: .semibold))
+                  .foregroundStyle(
+                    AgentPhaseStyle.color(
+                      row.phase,
+                      colorScheme: colorScheme,
+                      monochrome: monochrome
                     )
-                    .layoutPriority(1)
-                }
+                  )
+                  .layoutPriority(1)
               }
             }
           }

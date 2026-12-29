@@ -1,14 +1,13 @@
 // oxlint-disable effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
 
-import type { QuitShortcutHintEvent } from "@t3tools/contracts/ipc";
-import type { QuitConfirmationMode } from "@t3tools/contracts/settings";
+import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 
 export const QUIT_HOLD_DURATION_MS = 1200;
 export const QUIT_DOUBLE_PRESS_MS = 500;
-// An auto-repeat keydown or the system key state proves the hold: macOS drops a letter keyUp
-// while Command is down, so a release-based timer would quit anyway. Once held, quitting waits
-// for Q keyUp or a quiet grace period so trailing repeats cannot reach the next app.
+// Auto-repeat keydowns prove the hold: macOS drops a letter keyUp while Command is down,
+// so a release-based timer would quit anyway. Once held, quitting waits for Q keyUp or a
+// quiet grace period so trailing repeats cannot reach the next app.
 const QUIT_HOLD_RELEASE_GRACE_MS = 600;
 // A slow repeat rate can exceed the fixed grace. Waiting for two observed
 // cadences keeps the timer behind the next repeat without slowing normal rates.
@@ -28,8 +27,6 @@ export interface QuitHoldKeyInput {
 export interface QuitShortcutOptions {
   readonly platform: NodeJS.Platform;
   readonly getMode: () => Promise<QuitConfirmationMode>;
-  /** Starts at a press; the result says whether the key has stayed down since. */
-  readonly watchKeyHold?: (() => () => boolean) | undefined;
   readonly notify: (event: QuitShortcutHintEvent) => void;
   readonly concealWindow: () => void;
   readonly quit: () => void;
@@ -46,7 +43,6 @@ export function makeQuitShortcutHandler(
   let armed = false;
   let quitOnRelease = false;
   let heldSince = 0;
-  let isStillHeld = () => false;
   let lastPressAt: number | undefined;
   let lastRepeatAt = 0;
   let repeatCadenceMs = 0;
@@ -91,17 +87,7 @@ export function makeQuitShortcutHandler(
       QUIT_HOLD_RELEASE_GRACE_MS,
       repeatCadenceMs * QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER,
     );
-    watchdog = setTimeout(() => {
-      if (isStillHeld()) quitAfterQuietPeriod();
-      else quitNow();
-    }, quietPeriodMs);
-  };
-
-  const completeHold = () => {
-    armed = false;
-    quitOnRelease = true;
-    options.concealWindow();
-    quitAfterQuietPeriod();
+    watchdog = setTimeout(quitNow, quietPeriodMs);
   };
 
   return (event, input) => {
@@ -137,13 +123,7 @@ export function makeQuitShortcutHandler(
     const modifierDown = options.platform === "darwin" ? input.meta : input.control;
     const extraModifierDown =
       (options.platform === "darwin" ? input.control : input.meta) || input.alt || input.shift;
-    // Some Macs deliver repeats as ordinary keydowns.
-    const isRepeat =
-      modifierDown &&
-      !extraModifierDown &&
-      isQ &&
-      (input.isAutoRepeat || (mode === "hold" && holding && isStillHeld()));
-    if (isRepeat) {
+    if (input.isAutoRepeat && modifierDown && !extraModifierDown && isQ) {
       const now = performance.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
       lastRepeatAt = now;
@@ -167,9 +147,12 @@ export function makeQuitShortcutHandler(
 
     event.preventDefault();
 
-    if (isRepeat) {
+    if (input.isAutoRepeat) {
       if (mode === "hold" && armed && performance.now() - heldSince >= QUIT_HOLD_DURATION_MS) {
-        completeHold();
+        armed = false;
+        quitOnRelease = true;
+        options.concealWindow();
+        quitAfterQuietPeriod();
       }
       return;
     }
@@ -191,7 +174,6 @@ export function makeQuitShortcutHandler(
     const pressGeneration = generation;
     holding = true;
     heldSince = now;
-    isStillHeld = options.watchKeyHold?.() ?? (() => false);
     void options.getMode().then(
       (resolvedMode) => {
         if (generation !== pressGeneration) return;
@@ -224,9 +206,9 @@ export function makeQuitShortcutHandler(
 
         armed = true;
         watchdog = setTimeout(() => {
-          if (isStillHeld()) completeHold();
-          else watchdog = setTimeout(release, QUIT_HOLD_RELEASE_GRACE_MS);
-        }, QUIT_HOLD_DURATION_MS);
+          watchdog = undefined;
+          release();
+        }, QUIT_HOLD_DURATION_MS + QUIT_HOLD_RELEASE_GRACE_MS);
       },
       () => {
         if (generation !== pressGeneration) return;

@@ -24,9 +24,10 @@ import {
   coverMerges,
   contains,
   extendSelection,
-  hiddenSpan,
   lastCell,
   selectCell,
+  settleMerges,
+  skipHidden,
   columnName,
 } from "./sheet-cells";
 import {
@@ -789,30 +790,21 @@ function SpreadsheetGrid(props: {
         copy();
         return;
       }
-      const limits = {
+      const action = selectionKeyReducer(selection, event, {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
-      };
-      const { merges, hidden } = layout;
-      const action = selectionKeyReducer(
-        selection,
-        event,
-        limits,
-        undefined,
-        // Given any, the reducer keeps a range at the sheet's edge instead of collapsing it.
-        hidden.rows.length || hidden.columns.length
-          ? {
-              isRowHidden: (row) => hiddenSpan(row, hidden.rows) !== undefined,
-              isColHidden: (col) => hiddenSpan(col, hidden.columns) !== undefined,
-            }
-          : undefined,
-        { mergeAt: (row, col) => merges.find((merge) => contains(merge, { row, col })) ?? null },
-      );
+      });
       if (action.type !== "move") return;
       event.preventDefault();
-      const { anchor, focus } = action.selection;
-      select(anchor.row === focus.row && anchor.col === focus.col ? at(focus) : action.selection);
+      select(
+        skipHidden(
+          selection.focus,
+          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
+          layout.hidden,
+          layout.merges,
+        ),
+      );
       reveal();
     };
     const cancel = (event: PointerEvent) => {

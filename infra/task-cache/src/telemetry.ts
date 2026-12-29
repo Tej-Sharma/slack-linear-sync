@@ -279,15 +279,11 @@ async function drainTelemetry(
     const credentials = NodeFS.existsSync(credentialsFile)
       ? JSON.parse(NodeFS.readFileSync(credentialsFile, "utf8"))
       : {};
-    // Re-scan when the listing runs out so a concurrent command's final summary joins this flush.
-    let pending: string[] = [];
+    // Re-scan between sends so a concurrent command's final summary joins this flush.
     for (let sent = 0; sent < 100 && Date.now() < deadline;) {
-      if (!pending.length)
-        pending = NodeFS.readdirSync(queue)
-          .filter((entry) => entry.endsWith(".json") && !skipped.has(entry))
-          .sort()
-          .reverse();
-      const file = pending.pop();
+      const file = NodeFS.readdirSync(queue)
+        .filter((entry) => entry.endsWith(".json") && !skipped.has(entry))
+        .sort()[0];
       if (!file) return true;
       const path = NodePath.join(queue, file);
       const { endpoint, event } = JSON.parse(NodeFS.readFileSync(path, "utf8"));

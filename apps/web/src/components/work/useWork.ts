@@ -1,12 +1,15 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -18,22 +21,34 @@ import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
+import { agentDraftKey } from "~/lib/projectAgentDraft";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { newMessageId, randomUUID } from "~/lib/utils";
-import { useDelegatedUnderParent, useQuietThreadShells } from "~/state/entities";
+import { readProjects, useDelegatedUnderParent, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { apartId, keptItem, type Goal, type Placed, type Project } from "./projectData";
 import {
+  apartId,
+  keptItem,
+  type Goal,
+  type KeptItem,
+  type Placed,
+  type Project,
+} from "./projectData";
+import {
+  agentBrief,
   buildWork,
   doneCount,
   goalNamed,
   growRequest,
+  isMainPassage,
   mainBrief,
+  newestAgent,
   passageForAgent,
+  passageFrom,
   startRequest,
   type Passage,
   workingCount,
@@ -334,45 +349,30 @@ export function useWorkActions() {
     if (!typed.includes(text)) setPrompt(ref, typed === "" ? text : `${typed}\n\n${text}`);
   };
 
-  /** Opens the main chat, or a new one with the project in it. `first` is a goal to start with. */
-  const openMain = async (view: ProjectView, first: string | null = null, passage?: Passage) => {
+  /** Opens the main chat, or a new one with the project in it. */
+  const openMain = async (view: ProjectView) => {
     if (view.main !== null) return openSession(view.main.main);
     const { project, goals } = view;
     const texts = goals.filter(({ status }) => status !== "done").map(({ goal }) => goal.text);
-    const all = first === null || texts.includes(first) ? texts : [...texts, first];
     const path =
       defaultProjectRef === null ? null : notePath(defaultProjectRef.environmentId, project.id);
     if (defaultProjectRef !== null) void writeNote(defaultProjectRef.environmentId, view);
     const known = project.main;
-    if (passage && first !== null && known?.draftId != null) {
-      const id = DraftId.make(known.draftId);
-      const session = useComposerDraftStore.getState().getDraftSession(id);
-      if (session) {
-        prefill(
-          id,
-          startRequest(
-            first,
-            notePath(session.environmentId, project.id),
-            passageForAgent(passage, session),
-          ),
-        );
-      }
-    }
     const draft = await openDraft(
       known?.draftId == null ? null : { draftId: known.draftId, threadId: known.threadId },
-      mainBrief(project, all, path, first, passage && passageForAgent(passage, null)),
+      mainBrief(project, texts, path),
     );
     if (draft !== null) updateProject(project.id, () => ({ main: draft }));
   };
 
   /** Asks the main chat to start an agent for a goal. T3 then tells it when that agent is done. */
-  const startGoal = async (
-    view: ProjectView,
+  const askMainChat = async (
+    { project }: ProjectView,
+    main: WorkSession,
     goal: Pick<Goal, "id" | "text">,
-    passage?: Passage,
+    passage: string,
   ) => {
-    if (view.main === null) return openMain(view, goal.text, passage);
-    const { thread } = view.main.main;
+    const { thread } = main;
     const result = await startTurn({
       environmentId: thread.environmentId,
       input: {
@@ -380,11 +380,7 @@ export function useWorkActions() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: startRequest(
-            goal.text,
-            notePath(thread.environmentId, view.project.id),
-            passage && passageForAgent(passage, refOf(view.main.main)),
-          ),
+          text: startRequest(goal.text, notePath(thread.environmentId, project.id), passage),
           attachments: [],
         },
         runtimeMode: thread.runtimeMode,
@@ -395,6 +391,59 @@ export function useWorkActions() {
     if (!didIt(result)) return;
     updateGoal(goal.id, { askedAt: nowIso() });
     tell(gt`The main chat starts an agent for it`);
+  };
+
+  /** Opens the chat of an agent that was not sent yet, with `more` added to its message. */
+  const openAgentDraft = async (id: string, more?: Passage) => {
+    const { getDraftSessionByLogicalProjectKey } = useComposerDraftStore.getState();
+    const draft = getDraftSessionByLogicalProjectKey(agentDraftKey(id));
+    if (draft === null) return false;
+    if (more !== undefined) prefill(draft.draftId, passageFrom(more));
+    await navigate({ to: "/draft/$draftId", params: { draftId: draft.draftId } });
+    return true;
+  };
+  /**
+   * Opens a chat of its own for a new agent, without the main chat. The user presses send.
+   * Without a goal it is empty, and nothing lists it before it is sent.
+   */
+  const openAgent = async (
+    view: ProjectView,
+    goal: Pick<Goal, "id" | "text" | "from"> | null,
+    { passage, item }: { readonly passage?: Passage; readonly item?: KeptItem } = {},
+  ) => {
+    const { project, cameIn } = view;
+    const id = goal?.id ?? project.id;
+    if (await openAgentDraft(id, passage)) return;
+    const near = newestAgent(view)?.thread;
+    const folder = readProjects().find(
+      (one) => one.id === near?.projectId && one.environmentId === near.environmentId,
+    );
+    const projectRef =
+      folder === undefined ? defaultProjectRef : scopeProjectRef(folder.environmentId, folder.id);
+    if (goal !== null && projectRef !== null) void writeNote(projectRef.environmentId, view);
+    const about = item ?? cameIn.find((entry) => entry.id === goal?.from)?.item ?? null;
+    const prompt =
+      goal === null
+        ? ""
+        : agentBrief(project, goal.text, {
+            notePath: projectRef === null ? null : notePath(projectRef.environmentId, project.id),
+            item: about,
+            passage: passage ?? null,
+          });
+    const draft = await openDraft(null, prompt, projectRef);
+    if (draft === null) return;
+    if (goal === null) addGoals(project.id, [{ text: "", chat: draft.threadId }]);
+    else updateGoal(goal.id, { chat: draft.threadId });
+    // Filed under its own key, or the next new chat of that folder would be this one.
+    const draftId = DraftId.make(draft.draftId);
+    const { getDraftSession, setLogicalProjectDraftThreadId } = useComposerDraftStore.getState();
+    const session = getDraftSession(draftId);
+    if (session === null) return;
+    setLogicalProjectDraftThreadId(
+      agentDraftKey(id),
+      scopeProjectRef(session.environmentId, session.projectId),
+      draftId,
+    );
   };
 
   const addToProject = (task: WorkTask, project: Pick<Project, "id" | "name">) => {
@@ -484,7 +533,11 @@ export function useWorkActions() {
     openNewProject,
     openProject,
     openMain,
-    startGoal,
+    startGoal: (view: ProjectView, goal: Goal, item?: KeptItem) =>
+      openAgent(view, goal, item === undefined ? {} : { item }),
+    /** Starts an agent for what is typed, or an empty one. */
+    startAgent: (view: ProjectView, text: string) =>
+      openAgent(view, text === "" ? null : addGoals(view.project.id, [{ text }])[0]!),
     startAgentFrom: async (
       view: ProjectView,
       input: { readonly title: string; readonly passage: Passage },
@@ -494,7 +547,12 @@ export function useWorkActions() {
       const existing = goalNamed(view, text);
       if (existing !== null && existing.status !== "open") return;
       const goal = existing?.goal ?? addGoals(view.project.id, [{ text }])[0]!;
-      await startGoal(view, goal, input.passage);
+      const { passage } = input;
+      const main = view.main?.main ?? null;
+      // Only what is picked in the main chat itself is a request to the main chat.
+      return main !== null && isMainPassage(view, passage)
+        ? askMainChat(view, main, goal, passageForAgent(passage))
+        : openAgent(view, goal, { passage });
     },
     addToProject,
     createProject,

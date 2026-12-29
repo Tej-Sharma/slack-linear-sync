@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 
 import type { IncomingItem, IncomingMark, WorkItem } from "./work.logic";
 

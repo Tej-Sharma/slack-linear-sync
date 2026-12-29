@@ -20,6 +20,7 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useShownThreadRouteTarget } from "~/hooks/useShownThreadRouteTarget";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { cn } from "~/lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
@@ -42,7 +43,13 @@ import { Textarea } from "../ui/textarea";
 import { draggedTask, isTaskDrag } from "./dragTask";
 import { IncomingStatus } from "./IncomingStatus";
 import { InsideRows } from "./InsideRows";
-import { projectOfChat, sessionsInside, type ProjectView, type Work } from "./projects";
+import {
+  projectOfChat,
+  projectOfUnsent,
+  sessionsInside,
+  type ProjectView,
+  type Work,
+} from "./projects";
 import { RenameRow, RowButton, RowButtons, RowEnd, useGo } from "./RowParts";
 import { SourceLogo, TaskMark } from "./TaskSource";
 import { useRowMenu } from "./useRowMenu";
@@ -50,6 +57,7 @@ import { useSettledTasks } from "./useSettledTasks";
 import { useTaskKeys } from "./useTaskKeys";
 import { useMachineName, useWork, useWorkActions } from "./useWork";
 import { useWorkEffects } from "./useWorkEffects";
+import { useGoals } from "./workStore";
 import {
   allWorkTasks,
   finishBlocker,
@@ -290,6 +298,12 @@ function useShown(work: Work): Shown {
   });
   const search = useSearch({ strict: false });
   const { shownTarget } = useShownThreadRouteTarget();
+  const [goals] = useGoals();
+  const draftChat = useComposerDraftStore((store) =>
+    shownTarget?.kind === "draft"
+      ? (store.getDraftSession(shownTarget.draftId)?.threadId ?? null)
+      : null,
+  );
   const threadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
   const panel = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, threadRef),
@@ -330,7 +344,7 @@ function useShown(work: Work): Shown {
     const task = allWorkTasks(work.list).find(
       (candidate) => unsentDraft(candidate)?.draftId === draftId,
     );
-    const view = work.projects.find(({ project }) => project.main?.draftId === draftId);
+    const view = draftChat === null ? null : projectOfUnsent(work, goals, draftChat);
     return { ...none, taskKey: task?.key ?? null, projectId: view?.project.id ?? null };
   }
   return none;
@@ -513,6 +527,9 @@ function ProjectRow(props: {
           >
             <MenuItem onClick={() => go(() => actions.openMain(view))}>
               <T>Open the main chat</T>
+            </MenuItem>
+            <MenuItem onClick={() => go(() => actions.startAgent(view, ""))}>
+              <T>Start agent</T>
             </MenuItem>
             <PrioritySub
               level={view.priority}

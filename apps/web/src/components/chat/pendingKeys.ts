@@ -15,10 +15,6 @@ export function pendingKeyOwners() {
   return useKeys.getState().keys();
 }
 
-export function getPendingKeys(owner: string) {
-  return useKeys.getState().get(owner)?.keys ?? empty;
-}
-
 export function hasPendingKeys(owner: string) {
   return useKeys.getState().has(owner);
 }

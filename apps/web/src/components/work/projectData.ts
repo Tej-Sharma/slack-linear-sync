@@ -43,6 +43,7 @@ export const Goal = Schema.Struct({
   at: Schema.String,
   createdAt: Schema.String,
   project: Schema.String,
+  /** Empty for an agent that was started without a goal: the title of its chat names it. */
   text: Schema.String,
   doneAt: Schema.NullOr(Schema.String),
   /** A chat of its own. An agent the main chat started is found by its title instead. */

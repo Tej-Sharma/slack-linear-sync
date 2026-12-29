@@ -1,11 +1,11 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
 import {
   asPlainWords,
   asQuote,
+  briefFor,
   buildWorkList,
   goalOfAgent,
   goalPageId,
@@ -210,6 +210,10 @@ function viewProject(
     })
     .toSorted((left, right) => Date.parse(left.goal.createdAt) - Date.parse(right.goal.createdAt));
   const goalAgents = new Set(goalViews.map(({ session }) => session?.key));
+  // An agent with a chat of its own can have side chats too.
+  const ownChats = threadTasks.flatMap((task) =>
+    task === main || agents.includes(task.main) ? [] : [task.main, ...task.sideSessions],
+  );
 
   const newIds = new Set(
     tasks.flatMap((task) => {
@@ -242,7 +246,7 @@ function viewProject(
         : project.priority.level,
     main,
     goals: goalViews,
-    others: agents.filter((agent) => !goalAgents.has(agent.key)),
+    others: [...agents, ...ownChats].filter((session) => !goalAgents.has(session.key)),
     cameIn,
     status,
   };
@@ -320,13 +324,36 @@ export function projectOfChat(work: Work, key: string): ProjectView | null {
   );
 }
 
-export function projectOfThread(work: Work, chatKey: string, threadId: string): ProjectView | null {
+export function projectOfThread(
+  work: Work,
+  chatKey: string,
+  threadId: string,
+  goals: ReadonlyArray<Goal> = [],
+): ProjectView | null {
+  return projectOfChat(work, chatKey) ?? projectOfUnsent(work, goals, threadId);
+}
+
+/** The project of a main chat or an agent before its first message is sent. */
+export function projectOfUnsent(
+  work: Work,
+  goals: ReadonlyArray<Goal>,
+  threadId: string,
+): ProjectView | null {
+  const goal = goals.find(({ chat, gone }) => gone !== true && chat === threadId);
   return (
-    projectOfChat(work, chatKey) ??
-    // The main chat before its first message is sent.
-    work.projects.find(({ project }) => project.main?.threadId === threadId) ??
-    null
+    work.projects.find(
+      ({ project }) => project.main?.threadId === threadId || project.id === goal?.project,
+    ) ?? null
   );
+}
+
+/** The chat whose folder and computer a new agent starts with: the newest agent, or the main chat. */
+export function newestAgent(view: ProjectView): WorkSession | null {
+  const agents = sessionsInside(view).filter(({ thread }) => thread.lineage.sideChat !== true);
+  const [newest] = agents.toSorted(
+    (left, right) => Date.parse(right.thread.createdAt) - Date.parse(left.thread.createdAt),
+  );
+  return newest ?? view.main?.main ?? null;
 }
 
 type Lineage = Pick<EnvironmentThreadShell, "lineage">;
@@ -380,16 +407,46 @@ export interface Passage {
   readonly from: ScopedThreadRef;
 }
 
-export function passageForAgent({ text, from }: Passage, main: ScopedThreadRef | null): string {
-  const source =
-    main?.threadId === from.threadId && main.environmentId === from.environmentId
-      ? "this chat"
-      : `threadId ${from.threadId}, environmentId ${from.environmentId}`;
-  return [
-    `Give the agent this passage from ${source}. It cannot see our conversation.`,
+/** Whether the user picked this in the main chat of the project. */
+export const isMainPassage = ({ main }: ProjectView, { from }: Passage) =>
+  main?.main.thread.id === from.threadId && main.main.thread.environmentId === from.environmentId;
+
+/** For the main chat, about something it can read above. */
+export const passageForAgent = ({ text }: Passage) =>
+  [
+    "Give the agent this passage from this chat. It cannot see our conversation.",
     QUOTED,
     asQuote(text),
   ].join("\n");
+
+/** For an agent of its own, about something in another chat. */
+export const passageFrom = ({ text, from }: Passage) =>
+  [
+    `It is about this passage from another chat (threadId ${from.threadId}, environmentId ${from.environmentId}).`,
+    QUOTED,
+    asQuote(text),
+  ].join("\n");
+
+/** The first message of an agent that the user starts without the main chat. */
+export function agentBrief(
+  project: Pick<Project, "name">,
+  goal: string,
+  about: {
+    readonly notePath: string | null;
+    readonly item: Pick<KeptItem, "parts"> | null;
+    readonly passage: Passage | null;
+  },
+): string {
+  const { notePath, item, passage } = about;
+  return [
+    item === null ? goal : briefFor({ title: goal, parts: item.parts }, "", new Set()),
+    ...(passage === null ? [] : [passageFrom(passage)]),
+    ...(notePath === null
+      ? []
+      : [
+          `This is part of my project "${asPlainWords(project.name)}". Read its note first: ${notePath}\nIt has what I decided, the other goals and what came in.`,
+        ]),
+  ].join("\n\n");
 }
 
 /** The file in the "No project" folder that tells the main chat about the rest of its project. */
@@ -482,13 +539,11 @@ export function projectNote({ project, goals, others, cameIn, priority }: Projec
   ].join("\n\n")}\n`;
 }
 
-/** The first message of a project's main chat. `first` is the goal the user wants started now. */
+/** The first message of a project's main chat. */
 export function mainBrief(
   project: Pick<Project, "name" | "about">,
   goals: ReadonlyArray<string>,
   notePath: string | null,
-  first: string | null = null,
-  passage?: string,
 ): string {
   return [
     `This is the main chat of my project "${asPlainWords(project.name)}".`,
@@ -500,26 +555,23 @@ export function mainBrief(
     ...(notePath === null
       ? []
       : [
-          `My work window keeps a note about this project: ${notePath}\nIt has every goal and its agent, the other chats, what came in from Slack, Linear and GitHub, and what I decided. It also says when I wrote to an agent myself, because you are not told about that. It changes while we talk, so read it again before you answer a question about the project or start an agent.`,
+          `My work window keeps a note about this project: ${notePath}\nIt has every goal and its agent, the other chats, what came in from Slack, Linear and GitHub, and what I decided. It also says when I started an agent or wrote to one myself, because you are not told about that. It changes while we talk, so read it again before you answer a question about the project or start an agent.`,
         ]),
     "Start agents with delegate_task and give each one the exact words of its goal as title: that is how the window knows which goal it works on. Read what an agent did with t3_thread_read.",
     "Do not post or reply anywhere for me unless I say so.",
     PAGE_REQUEST,
-    first === null
-      ? "Start by reading the note. Then tell me what you would do first, and change nothing yet."
-      : `Start by reading the note. Then start an agent for this goal: ${asPlainWords(first)}`,
-    ...(passage === undefined ? [] : [passage]),
+    "Start by reading the note. Then tell me what you would do first, and change nothing yet.",
   ].join("\n\n");
 }
 
 /** Asks a main chat that runs already to start an agent for one goal. */
-export const startRequest = (goal: string, notePath: string | null, passage?: string) =>
+export const startRequest = (goal: string, notePath: string | null, passage: string) =>
   [
     `Start an agent for this goal now: ${asPlainWords(goal)}`,
     `Use delegate_task and give it exactly these words as title.${
       notePath === null ? "" : ` What came in about it is in ${notePath}`
     }`,
-    ...(passage === undefined ? [] : [passage]),
+    passage,
   ].join("\n\n");
 
 /** Turns a small chat into the main chat of a new project. */

@@ -1,10 +1,10 @@
-import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
@@ -35,8 +35,6 @@ export function scheduledRunTaskId(
     index = { byRun: new Map(), byMessage: new Map() };
     for (const item of turnItems) {
       if (item.type !== "user_message") continue;
-      // A notification can start the run, leaving a steer as its first user message.
-      if (item.inputIntent !== "turn_start" && item.inputIntent !== "queued_turn") continue;
       if (item.runId !== null) {
         const first = index.byRun.get(item.runId);
         if (first === undefined || item.ordinal < first.ordinal) index.byRun.set(item.runId, item);
@@ -120,9 +118,7 @@ export function providerThreadsRetiredByCompaction(
   }
   const retired = new Set<OrchestrationV2ProviderThread["id"]>();
   for (const providerThread of roots) {
-    // Imported, forked, and turn-0-rewound roots hold native history; pending reservations do not.
-    const lastRunOrdinal =
-      providerThread.lastRunOrdinal ?? (providerThread.nativeThreadRef === null ? null : 0);
+    const lastRunOrdinal = providerThread.lastRunOrdinal;
     if (lastRunOrdinal === null) continue;
     for (const [compactedId, ordinal] of compactedAt) {
       if (compactedId !== providerThread.id && ordinal > lastRunOrdinal) {

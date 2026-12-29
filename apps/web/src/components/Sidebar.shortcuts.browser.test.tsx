@@ -1,9 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   type OrchestrationV2Command,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,6 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { openApp } from "../../test/openApp";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer.
@@ -51,6 +50,11 @@ vi.mock(import("~/state/server"), async (original) => {
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
 
+// A read without an answer stays open for the whole file, and T3 sends no new chat before its end.
+answerRpc("projects.readFile", ({ relativePath }: { relativePath: string }) =>
+  Effect.succeed({ relativePath, contents: "", byteLength: 0, truncated: false, exists: false }),
+);
+
 it("keeps custom thread shortcuts working after the composer takes focus", async () => {
   const first = threadWithHistory("thread-a", 1);
   const second = threadWithHistory("thread-b", 1);
@@ -58,19 +62,28 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  await using app = await openApp(path(first.id));
+  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -79,7 +92,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(app.router.history.location.pathname).toBe(path(second.id));
+    expect(router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -87,7 +100,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(app.router.history.location.pathname).toBe(path(second.id));
+  expect(router.history.location.pathname).toBe(path(second.id));
 });
 
 it("moves between tasks with T3's thread keys", async () => {
@@ -441,6 +454,14 @@ async function openProjectWork(
       return Effect.succeed({ sequence: 1 });
     }),
   );
+  // The first message of a new chat. It stays on its way, as nothing here can start one.
+  const launched: Array<{ readonly threadId: string }> = [];
+  disposables.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (launch: { readonly threadId: string }) => {
+      launched.push(launch);
+      return Effect.never;
+    }),
+  );
   useThreadUndoNotice.setState({ notice: null });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -459,7 +480,13 @@ async function openProjectWork(
   return {
     router,
     sent,
+    launched,
     shared: () => JSON.parse(files.get(".work-list-shared.json")!),
+    /** Its goals only: the window still knows the projects of earlier tests. */
+    goals: (): ReadonlyArray<{ text: string; chat: string | null }> =>
+      JSON.parse(files.get(".work-list-shared.json")!).goals.filter(
+        (goal: { project: string }) => goal.project === name,
+      ),
     note: () => files.get(`.work-project-${name.slice(0, 8)}.md`) ?? "",
     [Symbol.asyncDispose]: async () => {
       await app[Symbol.asyncDispose]();
@@ -569,10 +596,101 @@ it("keeps the note of a project up to date while T3's own list is on the left", 
   await vi.waitFor(() => expect(app.note()).toContain('chat "Read the code"'));
 });
 
+it("starts an empty agent in a project, without the main chat", async () => {
+  await using app = await openProjectWork("Vouchers");
+  await userEvent.click(projectRow("Vouchers"));
+  const start = page.getByRole("button", { name: "Start agent" });
+  const back = page.getByRole("button", { name: "Back to Vouchers" });
+  const composer = page.getByTestId("composer-editor");
+  const pathname = () => app.router.history.location.pathname;
+  await userEvent.click(start);
+  await expect.element(back).toBeVisible();
+  await expect.element(composer).toHaveTextContent("");
+  const draft = pathname();
+  expect(draft).toMatch(/^\/draft\//);
+
+  // Nothing lists it before it is sent, and the same one opens again.
+  await userEvent.click(back);
+  await expect.element(page.getByRole("button", { name: "Add a goal" })).toBeVisible();
+  await expect.element(page.getByText(/goals? done|of 1 done/)).not.toBeInTheDocument();
+  await userEvent.click(start);
+  await expect.element(back).toBeVisible();
+  expect(pathname()).toBe(draft);
+
+  await userEvent.click(composer);
+  await userEvent.keyboard("Read the code{Enter}");
+  await vi.waitFor(() => {
+    expect(app.launched).toHaveLength(1);
+    expect(app.goals()).toMatchObject([{ text: "", chat: app.launched[0]!.threadId }]);
+  }, SENT);
+  expect(app.sent).toEqual([]);
+});
+
+it("starts an agent with the goal that is typed, and opens it again before it is sent", async () => {
+  await using app = await openProjectWork("Tips");
+  await userEvent.click(projectRow("Tips"));
+  await userEvent.click(page.getByRole("button", { name: "Add a goal" }));
+  await userEvent.keyboard("Show the tip on the receipt");
+  await userEvent.click(page.getByRole("button", { name: "Start agent" }));
+  await expect.poll(messageBox).toContain("Show the tip on the receipt");
+  const draft = app.router.history.location.pathname;
+
+  await userEvent.click(page.getByRole("button", { name: "Back to Tips" }));
+  await expect.element(page.getByText("Not sent yet")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(app.goals()).toMatchObject([
+      { text: "Show the tip on the receipt", chat: expect.any(String) },
+    ]),
+  );
+  await userEvent.click(
+    page.getByRole("button", { name: "Open the agent for Show the tip on the receipt" }),
+  );
+  await expect.poll(messageBox).toContain("Show the tip on the receipt");
+  expect(app.router.history.location.pathname).toBe(draft);
+  expect(app.sent).toEqual([]);
+});
+
+it("starts the agent of a goal in its own chat", async () => {
+  await using app = await openProjectWork("Discounts", ["Take a code"]);
+  await userEvent.click(projectRow("Discounts"));
+  await userEvent.click(page.getByRole("button", { name: "Start an agent for Take a code" }));
+  const composer = page.getByTestId("composer-editor");
+  await expect.poll(messageBox).toContain("Take a code");
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    expect(app.launched).toHaveLength(1);
+    expect(app.goals()).toMatchObject([{ text: "Take a code", chat: app.launched[0]!.threadId }]);
+  }, SENT);
+  expect(app.sent).toEqual([]);
+});
+
+it("starts an agent from an agent's answer without the main chat", async () => {
+  await using app = await openProjectWork("Parcels", [], { agent: "Read the code" });
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: "Parcels-agent" },
+  });
+  await userEvent.tripleClick(page.getByText("Answer 0 for Parcels-agent."));
+  await userEvent.click(page.getByRole("button", { name: "Start new agent" }));
+  await expect.element(page.getByText(/You send its first message/)).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Start agent" }));
+  await expect.poll(messageBox).toContain("another chat (threadId Parcels-agent");
+  await expect.element(page.getByRole("button", { name: "Back to Parcels" })).toBeVisible();
+  expect(app.sent.filter(({ type }) => type === "message.dispatch")).toEqual([]);
+});
+
 it("omits Start new agent from a selected reply outside projects", async () => {
   const thread = threadWithHistory("standalone", 1);
   using _environment = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
   const paragraph = page.getByText("Answer 0 for standalone.");
   await expect.element(paragraph).toBeVisible();
   await userEvent.tripleClick(paragraph);
@@ -588,12 +706,13 @@ it("puts what came in into its project, and tells the main chat about it", async
   await vi.waitFor(() => expect(app.note()).toContain('chat "Which cards?"'));
 
   await userEvent.click(page.getByRole("button", { name: "Add and start an agent" }));
-  await vi.waitFor(() => expect(app.sent.length).toBeGreaterThan(0));
-  const request = JSON.stringify(app.sent);
-  expect(request).toContain("Start an agent for this goal now: The Pay button spins");
-  expect(request).toContain(".work-project-Checkout.md");
+  await expect.poll(messageBox).toContain("Task: The Pay button spins");
+  await expect.poll(messageBox).toContain("Kim: hi");
+  await expect.poll(messageBox).toContain(".work-project-Checkout.md");
+  // It has a chat of its own, and the main chat is not asked for anything.
+  expect(app.sent).toEqual([]);
   await vi.waitFor(() => {
-    expect(app.note()).toContain("- [ ] The Pay button spins: you were asked to start an agent");
+    expect(app.note()).toContain("- [ ] The Pay button spins: no agent works on it yet");
     expect(app.note()).toContain("### The Pay button spins");
   });
 });
@@ -639,6 +758,12 @@ it("puts something new into the project it is dropped on", async () => {
     .element(page.getByRole("button", { name: /The receipt has no date/ }))
     .not.toBeInTheDocument();
 });
+
+/** A new chat is only sent once T3 knows the settings of its folder. */
+const SENT = { timeout: 10_000 };
+
+/** What the message box of the open chat has in it. */
+const messageBox = () => page.getByTestId("composer-editor").element().textContent;
 
 /** The button of a chat that is listed under its project. */
 const rowInside = (title: RegExp) =>

@@ -13,9 +13,6 @@ import {
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -54,8 +51,6 @@ import * as HookForwarder from "../../src/hooks/HookForwarder.ts";
 import * as HookInbox from "../../src/hooks/HookInbox.ts";
 import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
 import * as Upstream from "../../src/hooks/upstream.ts";
-import * as CloudMintSigner from "../../src/auth/CloudMintSigner.ts";
-import { refreshDeliveryProof } from "../../src/hooks/deliveryProof.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
@@ -451,7 +446,6 @@ export interface FakeIdentityUser {
 }
 
 const makeFakeIdentityProvider = () => {
-  const emailLookups: string[] = [];
   const users = new Map<string, IdentityProvider.IdentityUserEmails>();
   const sessionTokens = new Map<string, { readonly sub?: string; readonly aud?: unknown }>();
   const oauthTokens = new Map<string, { readonly sub: string }>();
@@ -503,7 +497,6 @@ const makeFakeIdentityProvider = () => {
           );
     },
     getUserEmails: (userId) => {
-      emailLookups.push(userId);
       const user = users.get(userId);
       return user
         ? Effect.succeed(user)
@@ -518,7 +511,6 @@ const makeFakeIdentityProvider = () => {
 
   return {
     users,
-    emailLookups,
     sessionTokens,
     oauthTokens,
     addUser,
@@ -791,10 +783,7 @@ const makeFakeExternalHttp = (
   };
 };
 
-const makeRealSqliteHookInbox = (
-  httpClient: HttpClient.HttpClient,
-  mint: CloudMintSigner.CloudMintSigner["Service"],
-) => {
+const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
   const stores = new Map<string, Context.Context<SqlClient.SqlClient>>();
   const clearedEndpoints: Array<string> = [];
   const wokenEndpoints: Array<{ readonly endpointKey: string; readonly baseUrl: string }> = [];
@@ -809,10 +798,8 @@ const makeRealSqliteHookInbox = (
       return built;
     }).pipe(Effect.orDie);
 
-  // Re-signs like HookInboxObject, so stories see the proof a held delivery is sent with.
   const deliver = (baseUrl: string, hook: HookInboxStore.HeldHook) =>
-    refreshDeliveryProof(mint, hook).pipe(
-      Effect.flatMap((fresh) => Upstream.sendUpstream(baseUrl, fresh)),
+    Upstream.sendUpstream(baseUrl, hook).pipe(
       Effect.result,
       Effect.map((result): HookInboxStore.DeliveryOutcome => {
         if (Result.isFailure(result) || Option.isNone(result.success)) return "unreachable";
@@ -898,7 +885,6 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     },
     fcmServiceAccount: Redacted.make(keys.fcmServiceAccountJson),
     apnsDeliveryJobSigningSecret: Redacted.make("apns-story-delivery-secret"),
-    managedEndpointConnectorTokenKey: Redacted.make("connector-token-story-key"),
     clerkSecretKey: Redacted.make("sk_test_story"),
     clerkPublishableKey: "pk_test_story",
     clerkJwtAudience: Crypto.TEST_CLERK_AUDIENCE,
@@ -920,14 +906,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const identity = makeFakeIdentityProvider();
   const cloudflare = makeFakeCloudflare(logBoundaryCall);
   const http = makeFakeExternalHttp(config.cloudMintPublicKey, logBoundaryCall);
-  const inboxMint = yield* CloudMintSigner.make(config).pipe(
-    Effect.provide(
-      Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
-        Layer.provide(SecureRandom.layerWebCrypto),
-      ),
-    ),
-  );
-  const hookInbox = makeRealSqliteHookInbox(http.client, inboxMint);
+  const hookInbox = makeRealSqliteHookInbox(http.client);
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];

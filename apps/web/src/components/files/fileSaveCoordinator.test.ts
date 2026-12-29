@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 
@@ -43,18 +43,6 @@ describe("FileSaveCoordinator", () => {
     await vi.runAllTimersAsync();
     expect(persist).toHaveBeenCalledTimes(2);
     expect(persist).toHaveBeenLastCalledWith("latest");
-    expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
-
-    // Taking an edit back during a write leaves nothing to save after it.
-    const thirdWrite = deferred();
-    persist.mockReturnValueOnce(thirdWrite.promise);
-    coordinator.change("third");
-    await vi.advanceTimersByTimeAsync(500);
-    coordinator.change("third, more");
-    coordinator.change("third");
-    thirdWrite.resolve(AsyncResult.success(undefined));
-    await vi.runAllTimersAsync();
-    expect(persist).toHaveBeenCalledTimes(3);
     expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
   });
 

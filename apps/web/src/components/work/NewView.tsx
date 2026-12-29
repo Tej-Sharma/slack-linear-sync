@@ -327,7 +327,7 @@ function OpenItem(props: {
                 </Button>
                 <Button
                   variant="outline"
-                  onClick={() => void actions.startGoal(picked, add(picked))}
+                  onClick={() => void actions.startGoal(picked, add(picked), item)}
                 >
                   <T>Add and start an agent</T>
                 </Button>

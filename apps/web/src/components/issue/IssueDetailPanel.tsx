@@ -15,9 +15,8 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
+  EnvironmentId,
   IssueAssigneeCandidate,
   IssueComment,
   IssueDetail,
@@ -28,8 +27,9 @@ import type {
   IssueListEntry,
   IssueReaction,
   IssueRef,
-} from "@t3tools/contracts/issue";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+  PullRequestRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
@@ -53,7 +53,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { RelativeTime } from "~/components/RelativeTime";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -72,7 +72,6 @@ import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayou
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
-  PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
@@ -90,7 +89,7 @@ import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { IssueGlyph, issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -219,13 +218,10 @@ function IssueLabelPicker({
               className="size-2 shrink-0 rounded-full bg-muted-foreground"
               {...(dot ? { style: { backgroundColor: dot } } : {})}
             />
-            <span className="min-w-0 flex-1 truncate" dir={textDirection(candidate.name)}>
+            <span className="min-w-0 flex-1 truncate">
               {candidate.name}
               {candidate.description ? (
-                <span className="text-muted-foreground">
-                  {" "}
-                  · <bdi dir={textDirection(candidate.description)}>{candidate.description}</bdi>
-                </span>
+                <span className="text-muted-foreground"> · {candidate.description}</span>
               ) : null}
             </span>
             {isSelected(draft, candidate.name, applied.has(candidate.name)) ? (
@@ -524,7 +520,6 @@ export function IssueDetailPanel({
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
-          icon={<IssueGlyph.issue />}
           title={gt`Could not load this issue`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
@@ -542,14 +537,6 @@ export function IssueDetailPanel({
     }
     return <IssueDetailGhost seed={listEntry} />;
   }
-
-  const markdownContext = {
-    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
-    lineBreaks: false,
-    threadRef,
-    repository: null,
-    projectId: reference.projectId,
-  };
 
   const timeline: ReadonlyArray<TimelineItem> = [
     ...comments.map((c): TimelineItem => ({
@@ -844,13 +831,13 @@ export function IssueDetailPanel({
             <PullRequestActorLabel actor={detail.author} />
             <span>
               <T>
-                opened <Var>{<RelativeTime timestamp={detail.createdAt} />}</Var>
+                opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
               </T>
             </span>
             {detail.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{<RelativeTime timestamp={detail.closedAt} />}</Var>
+                  closed <Var>{formatRelativeTimeLabel(detail.closedAt, undefined, messages)}</Var>
                 </T>
               </span>
             ) : null}
@@ -894,16 +881,12 @@ export function IssueDetailPanel({
                 onCancel={() => cancelEditing("body")}
               />
             ) : (
-              <PullRequestMarkdownContext value={markdownContext}>
-                <PullRequestMarkdown
-                  text={
-                    detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`
-                  }
-                  cwd={cwd}
-                  environmentId={environmentId}
-                  threadRef={threadRef}
-                />
-              </PullRequestMarkdownContext>
+              <PullRequestMarkdown
+                text={detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`}
+                cwd={cwd}
+                environmentId={environmentId}
+                threadRef={threadRef}
+              />
             )}
             {detail.reactions !== undefined ? (
               <IssueReactionBar
@@ -1059,24 +1042,22 @@ export function IssueDetailPanel({
                             void openLink(item.comment.url!, { event }).catch(console.error);
                           }}
                         >
-                          <RelativeTime timestamp={item.comment.createdAt} />
+                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
                         </InlineButton>
                       ) : (
                         <span>
-                          <RelativeTime timestamp={item.comment.createdAt} />
+                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
                         </span>
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <PullRequestMarkdownContext value={markdownContext}>
-                    <PullRequestCommentBody
-                      expandedKey={`${scrollKey}:${item.comment.id}`}
-                      text={item.comment.body}
-                      cwd={cwd}
-                      environmentId={environmentId}
-                      threadRef={threadRef}
-                    />
-                  </PullRequestMarkdownContext>
+                  <PullRequestCommentBody
+                    expandedKey={`${scrollKey}:${item.comment.id}`}
+                    text={item.comment.body}
+                    cwd={cwd}
+                    environmentId={environmentId}
+                    threadRef={threadRef}
+                  />
                   {item.comment.reactions !== undefined ? (
                     <IssueReactionBar
                       reactions={item.comment.reactions}
@@ -1098,9 +1079,7 @@ export function IssueDetailPanel({
                     sentence={issueEventSentence(item.event, messages)}
                     onOpen={openEventSource}
                   />
-                  <span>
-                    <RelativeTime timestamp={item.event.createdAt} />
-                  </span>
+                  <span>{formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}</span>
                 </PullRequestMetaLine>
               ),
             )}

@@ -1,5 +1,4 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
-import { Selection } from "@tiptap/pm/state";
 import {
   flatToMarkdown,
   flatToPm,
@@ -12,7 +11,6 @@ import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
 } from "./inlineContextReferences.ts";
-import { MARKDOWN_SOURCE_MARK } from "./richText.ts";
 import { markAsClipboardEdit } from "./undoGrouping.ts";
 
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
@@ -81,41 +79,26 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
         },
         references,
       );
-      const { parent, parentOffset } = editor.state.doc.resolve(from);
+      const { parent } = editor.state.doc.resolve(from);
       const acceptsReference =
         !parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null;
-      // Inside shown Markdown source, keep the reference in the source so its delimiters still pair.
-      const sourceMarks = editor.state.doc
-        .resolve(from)
-        .marks()
-        .filter((mark) => mark.type.name === MARKDOWN_SOURCE_MARK);
       const content = acceptsReference
         ? references.flatMap((reference) => [
-            nodeType.create(
-              { ...reference, source: formatInlineContextReference(reference) },
-              null,
-              sourceMarks,
-            ),
-            editor.schema.text(" ", sourceMarks),
+            nodeType.create({ ...reference, source: formatInlineContextReference(reference) }),
+            editor.schema.text(" "),
           ])
         : [editor.schema.text(edit.text)];
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
-        content.unshift(editor.schema.text(" ", sourceMarks));
+        content.unshift(editor.schema.text(" "));
       const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
       const tr = editor.state.tr;
-      // Below a divider the caret is already on its own line, which the Markdown leaves out.
-      if (parent.isTextblock && parentOffset > 0 && acceptsReference && edit.text.startsWith("\n"))
-        tr.split(from);
+      if (parent.isTextblock && acceptsReference && edit.text.startsWith("\n")) tr.split(from);
       tr.replaceWith(tr.mapping.map(from), tr.mapping.map(replaceEnd), content);
-      const end = tr.mapping.map(replaceEnd, 1);
-      if (editor.state.selection.from === from && editor.state.selection.to === to) {
-        tr.setSelection(Selection.near(tr.doc.resolve(end), -1));
-      }
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
           order,
           from,
-          end,
+          end: tr.mapping.map(replaceEnd, 1),
         }),
       );
       return true;

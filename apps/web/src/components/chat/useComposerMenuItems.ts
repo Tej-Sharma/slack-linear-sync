@@ -1,4 +1,3 @@
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -9,24 +8,24 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
-import {
-  composerSearchQuery,
-  settleComposerSearch,
-} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  PullRequestListInput,
+  ServerProvider,
+  ThreadId,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -47,7 +46,10 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
-import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
+import {
+  matchesPullRequestQuery,
+  rankPullRequestMatches,
+} from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -62,12 +64,10 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 // React Compiler will not cache `items` around inline gt`` calls, which re-rendered every row per keypress.
 const MODEL_COMMAND_DESCRIPTION = msg("Switch response model for this thread");
-const SECRET_COMMAND_DESCRIPTION = msg("Add a key or password, kept out of chat");
 const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
-const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
@@ -85,7 +85,6 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   forkAvailable,
-  secretAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -108,7 +107,6 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly forkAvailable: boolean;
-  readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -127,8 +125,7 @@ export function useComposerMenuItems({
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
-  const pathTriggerQuery =
-    composerTrigger?.kind === "path" ? composerSearchQuery(composerTrigger) : "";
+  const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
@@ -145,7 +142,7 @@ export function useComposerMenuItems({
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
-  const { isPending: isThreadSearchPending } = useThreadSearch(
+  useThreadSearch(
     isPathTrigger ? [environmentId, ...linkedEnvironments.keys()] : [],
     pathTriggerQuery,
     { titlesOnly: true },
@@ -226,7 +223,7 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
-  const results = ((): ComposerCommandItem[] => {
+  const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
@@ -236,7 +233,7 @@ export function useComposerMenuItems({
             environmentId,
             linkedEnvironments,
             excludeThreadId: activeThreadId,
-            query: pathTriggerQuery,
+            query: composerTrigger.query,
             now,
             threadOpens,
           },
@@ -249,7 +246,7 @@ export function useComposerMenuItems({
                 environments: mentionableEnvironments,
                 linkedEnvironments,
                 environmentId,
-                query: pathTriggerQuery,
+                query: composerTrigger.query,
               },
               messages,
             )
@@ -257,21 +254,21 @@ export function useComposerMenuItems({
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
-          query: pathTriggerQuery,
+          query: composerTrigger.query,
         }),
         ...matchComposerProjectItems({
           projects,
           environmentId,
-          query: pathTriggerQuery,
+          query: composerTrigger.query,
         }).map((item) => ({
           ...item,
           pathKind: "directory" as const,
-          searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
+          searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
         })),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,
-          path: projectPanelPath(entry.path),
+          path: entry.path,
           pathKind: entry.kind,
           searchTarget: workspaceEntries.searchedTarget,
           label: basenameOfPath(entry.path).normalize("NFC"),
@@ -290,24 +287,6 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
-        {
-          id: "slash:wrapped",
-          type: "slash-command",
-          command: "wrapped",
-          label: "/wrapped",
-          description: messages(WRAPPED_COMMAND_DESCRIPTION),
-        },
-        ...(secretAvailable
-          ? ([
-              {
-                id: "slash:secret",
-                type: "slash-command",
-                command: "secret",
-                label: "/secret",
-                description: messages(SECRET_COMMAND_DESCRIPTION),
-              },
-            ] as const)
-          : []),
         ...(sideChatAvailable
           ? ([
               {
@@ -475,11 +454,6 @@ export function useComposerMenuItems({
     }
     return [];
   })();
-  const { items, trigger: settledTrigger } = settleComposerSearch({
-    trigger: composerTrigger,
-    results,
-    isPending: workspaceEntries.isPending || isThreadSearchPending,
-  });
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
@@ -514,5 +488,5 @@ export function useComposerMenuItems({
       : gt`No matching command.`;
   })();
 
-  return { items, settledTrigger, isLoading, emptyState };
+  return { items, isLoading, emptyState };
 }

@@ -1,6 +1,6 @@
-import type { Event, OpenCodeClient } from "@opencode/client/effect";
+import type { OpenCodeClient } from "@opencode/client/effect";
 import type { OpenCodeEvent } from "@opencode/protocol/groups/event";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Sse from "effect/encoding/Sse";
@@ -23,7 +23,6 @@ export interface OpenCode2UnreadableTerminal {
   readonly type: "unreadable.execution.ended";
   readonly executionType: (typeof EXECUTION_ENDS)[number];
   readonly sessionID: string;
-  readonly eventID: Event.ID | undefined;
 }
 
 export interface OpenCode2UnreadableStart {

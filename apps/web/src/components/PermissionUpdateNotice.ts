@@ -1,9 +1,8 @@
-import { sessionHasLegacyPermissions } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { sessionHasLegacyPermissions, type EnvironmentId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import * as Schema from "effect/Schema";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import type { MessageResolver } from "../i18n/messages";
@@ -120,7 +119,5 @@ export function startPermissionUpdateNotices(router: AnyRouter, m: MessageResolv
   return () => {
     stopShowing();
     stopWithdrawing();
-    for (const withdraw of shown.values()) withdraw();
-    shown.clear();
   };
 }

@@ -10,7 +10,7 @@ import {
 import { projectOfThread, type ProjectView } from "./projects";
 import { useWork } from "./useWork";
 import { useProjectNotes } from "./useWorkEffects";
-import { useProjects } from "./workStore";
+import { useGoals, useProjects } from "./workStore";
 
 const NO_VIEWS: ReadonlyArray<ProjectView> = [];
 
@@ -24,7 +24,8 @@ function Crumb({ chatKey, threadId }: { readonly chatKey: string; readonly threa
   const gt = useGT();
   const navigate = useNavigate();
   const work = useWork();
-  const view = projectOfThread(work, chatKey, threadId);
+  const [goals] = useGoals();
+  const view = projectOfThread(work, chatKey, threadId, goals);
   // The list writes the notes too, but it can be off screen while the user talks to an agent.
   useProjectNotes(view === null ? NO_VIEWS : [view]);
   if (view === null) return null;

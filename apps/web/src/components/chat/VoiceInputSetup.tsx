@@ -1,4 +1,3 @@
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { useMessages, T, Var, msg, useGT, useLocale } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -7,12 +6,14 @@ import {
   updateMicrophoneOrder,
   type BrowserMicrophone,
 } from "../../speech/browserMicrophones";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
+import type {
+  EnvironmentId,
+  EnvironmentSpeechModel,
+  EnvironmentSpeechStatus,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import {
@@ -21,15 +22,17 @@ import {
   preferMicrophone,
   preferredMicrophone,
 } from "../../speech/microphoneOrder";
-import { useEnvironmentLabel } from "../../state/environments";
+import { useEnvironment } from "../../state/environments";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { useEnvironmentScope } from "../../state/session";
+import { languageLabel } from "../settings/SpeechLanguageSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 
-export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
+export function VoiceInputSetup(props: {
   environmentId: EnvironmentId | null;
   open: boolean;
   step: number;
@@ -49,8 +52,8 @@ export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
   const gt = useGT();
   const locale = useLocale();
   const navigate = useNavigate();
-  const environmentLabel = useEnvironmentLabel(props.environmentId);
-  const languageName = props.language ? speechLanguageLabel(props.language, locale) : null;
+  const environment = useEnvironment(props.environmentId);
+  const languageName = props.language ? languageLabel(props.language, locale) : null;
   const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const order = useClientSettings(microphoneOrder);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
@@ -107,8 +110,8 @@ export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
           title={props.step === 0 ? gt`Set up voice input` : gt`Voice input is ready`}
           description={
             props.step === 0
-              ? environmentLabel !== null
-                ? gt`Download a speech model once. Your audio is transcribed on ${{ destination: environmentLabel }}.`
+              ? environment?.label != null
+                ? gt`Download a speech model once. Your audio is transcribed on ${{ destination: environment.label }}.`
                 : gt`Download a speech model once. Your audio is transcribed on your transcription environment.`
               : gt`Pick a microphone, then start talking.`
           }
@@ -289,4 +292,4 @@ export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
       </WizardPopup>
     </Dialog>
   );
-});
+}

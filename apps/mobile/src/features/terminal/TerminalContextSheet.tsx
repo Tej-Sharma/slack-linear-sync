@@ -1,9 +1,10 @@
 import * as Dialog from "../../components/ui/Dialog";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ComposerContextId,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-} from "@t3tools/contracts/composerContext";
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useState } from "react";

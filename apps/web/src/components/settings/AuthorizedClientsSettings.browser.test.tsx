@@ -1,18 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  AuthStandardClientScopes,
+  EnvironmentId,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
-import type * as Atom from "effect/reactivity/Atom";
+} from "@t3tools/contracts";
+import type { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { render } from "../../../test/render";
-import { CreatePairingLink, PairingLinkListRow } from "./AuthorizedClientsSettings";
+import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -70,15 +70,18 @@ function setup(policies: ReadonlyArray<readonly [EnvironmentId, ManagedPolicySum
 const renderHeader = (environmentId: EnvironmentId) =>
   render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <CreatePairingLink
+      <AuthorizedClientsHeaderAction
         environmentId={environmentId}
         onPairingLinkCreated={() => {}}
+        clientSessions={null}
+        isRevokingOtherClients={false}
+        onRevokeOtherClients={() => {}}
         delegatableScopes={[]}
       />
     </RegistryContext.Provider>,
   );
 
-describe("CreatePairingLink", () => {
+describe("AuthorizedClientsHeaderAction", () => {
   const denial = managedCapabilityDenial(remoteClientsOff, "remoteClients")!;
 
   it("follows the selected service's policy, not the primary's", async () => {
@@ -95,9 +98,12 @@ describe("CreatePairingLink", () => {
     state.createPairingCredential.mockReturnValue(new Promise(() => {}));
     await using screen = await render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <CreatePairingLink
+        <AuthorizedClientsHeaderAction
           environmentId={localId}
           onPairingLinkCreated={() => {}}
+          clientSessions={null}
+          isRevokingOtherClients={false}
+          onRevokeOtherClients={() => {}}
           delegatableScopes={[...AuthStandardClientScopes]}
         />
       </RegistryContext.Provider>,
@@ -114,7 +120,7 @@ describe("CreatePairingLink", () => {
   });
 });
 
-describe("PairingLinkListRow", () => {
+describe("PairingClientsList", () => {
   const pairingLink = {
     id: "link-1",
     scopes: [...AuthStandardClientScopes],
@@ -124,27 +130,30 @@ describe("PairingLinkListRow", () => {
     expiresAt: "2999-01-01T00:00:00.000Z",
   };
 
-  const row = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
-    <PairingLinkListRow
-      environmentId={localId}
+  const list = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
+    <PairingClientsList
       servedByEnvironment={false}
       endpointUrl={options.endpointUrl}
       endpoints={[]}
       defaultEndpointKey={null}
-      pairingLink={pairingLink}
-      credential="PAIRCODE"
-      defaultShareOpen={options.shareOpen}
+      isLoading={false}
+      pairingLinks={[pairingLink]}
+      createdPairingCredentials={new Map([[pairingLink.id, "PAIRCODE"]])}
+      sharedPairingLinkId={options.shareOpen ? pairingLink.id : null}
+      clientSessions={[]}
       revokingPairingLinkId={null}
-      onRevoke={() => {}}
+      revokingClientSessionId={null}
+      onRevokePairingLink={() => {}}
+      onRevokeClientSession={() => {}}
       canRevoke
     />
   );
-  const renderRow = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
-    render(row(options));
+  const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
+    render(list(options));
 
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    await using screen = await renderRow({ endpointUrl: null, shareOpen: false });
+    await using screen = await renderList({ endpointUrl: null, shareOpen: false });
 
     await screen.getByRole("button", { name: "Copy code" }).click();
 
@@ -154,7 +163,7 @@ describe("PairingLinkListRow", () => {
 
   it("confirms only the button whose value was copied", async () => {
     using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    await using screen = await renderRow({
+    await using screen = await renderList({
       endpointUrl: "http://192.168.1.5:3773",
       shareOpen: true,
     });
@@ -171,10 +180,10 @@ describe("PairingLinkListRow", () => {
       .mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
     using execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
     const options = { endpointUrl: "http://192.168.1.5:3773", shareOpen: false };
-    await using screen = await renderRow(options);
+    await using screen = await renderList(options);
     await expect.element(screen.getByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
 
-    await screen.rerender(row({ ...options, shareOpen: true }));
+    await screen.rerender(list({ ...options, shareOpen: true }));
     await screen.getByRole("button", { name: "Copy link" }).click();
 
     await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();

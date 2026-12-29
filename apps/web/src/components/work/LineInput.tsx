@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
+import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
 /** One line of text. Enter or leaving it saves, Escape does not. */
@@ -8,6 +9,8 @@ export function LineInput(props: {
   readonly label: string;
   readonly placeholder?: string;
   readonly staysOpen?: boolean;
+  /** A button at the end that takes the text, also an empty one, instead of saving it. */
+  readonly action?: { readonly label: ReactNode; readonly onPick: (text: string) => void };
   readonly onSave: (text: string) => void;
   readonly onCancel: () => void;
 }) {
@@ -19,7 +22,8 @@ export function LineInput(props: {
     props.onSave(text.trim());
     if (props.staysOpen) setText("");
   };
-  return (
+  const { action } = props;
+  const input = (
     <Input
       size="sm"
       autoFocus
@@ -27,8 +31,8 @@ export function LineInput(props: {
       aria-label={props.label}
       placeholder={props.placeholder}
       onChange={(event) => setText(event.target.value)}
-      onBlur={() => {
-        if (isLeft.current) return;
+      onBlur={(event) => {
+        if (isLeft.current || event.relatedTarget?.closest("[data-line-action]")) return;
         save();
         props.onCancel();
       }}
@@ -45,5 +49,23 @@ export function LineInput(props: {
         }
       }}
     />
+  );
+  if (action === undefined) return input;
+  return (
+    <>
+      {input}
+      <Button
+        size="xs"
+        variant="outline"
+        data-line-action
+        onClick={() => {
+          isLeft.current = true;
+          props.onCancel();
+          action.onPick(text.trim());
+        }}
+      >
+        {action.label}
+      </Button>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, Var } from "gt-react";
 import { UserPlusIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -16,7 +16,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { agentTitle, goalNamed, projectOfThread, type Passage } from "./projects";
+import { agentTitle, goalNamed, isMainPassage, projectOfThread, type Passage } from "./projects";
 import { useWork, useWorkActions } from "./useWork";
 import { useProjects } from "./workStore";
 
@@ -91,13 +91,23 @@ export function StartAgentDialog({
             <T>Start a new agent</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The main chat of{" "}
-              <bdi>
-                <Var>{view.project.name}</Var>
-              </bdi>{" "}
-              starts it, and checks its work.
-            </T>
+            {isMainPassage(view, passage) ? (
+              <T>
+                The main chat of{" "}
+                <bdi>
+                  <Var>{view.project.name}</Var>
+                </bdi>{" "}
+                starts it, and checks its work.
+              </T>
+            ) : (
+              <T>
+                It gets its own chat in{" "}
+                <bdi>
+                  <Var>{view.project.name}</Var>
+                </bdi>
+                . You send its first message.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

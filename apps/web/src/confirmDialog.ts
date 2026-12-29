@@ -1,18 +1,11 @@
-import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts/ipc";
-import type { ReactNode } from "react";
+import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
-
-type ConfirmDialogRequestOptions = ConfirmDialogOptions & {
-  /** Scrolls between the question and the buttons. */
-  readonly details?: ReactNode;
-};
 
 type Confirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-  readonly details: ReactNode;
 };
 
 type ConfirmDialogState =
@@ -34,8 +27,8 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus, details } = next;
-    publish({ status: "confirming", message, variant, initialFocus, details });
+    const { message, variant, initialFocus } = next;
+    publish({ status: "confirming", message, variant, initialFocus });
   }
 
   function reset() {
@@ -52,14 +45,13 @@ function createConfirmDialogQueue() {
         if (listeners.delete(listener) && listeners.size === 0) reset();
       };
     },
-    request(message: string, options?: ConfirmDialogRequestOptions) {
+    request(message: string, options?: ConfirmDialogOptions) {
       if (listeners.size === 0) return undefined;
       return new Promise<boolean>((resolve) => {
         pending.push({
           message,
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
-          details: options?.details,
           resolve,
         });
         if (state.status === "idle") showNext();
@@ -100,7 +92,7 @@ function workingWindow() {
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
-  options?: ConfirmDialogRequestOptions,
+  options?: ConfirmDialogOptions,
   view = workingWindow(),
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;

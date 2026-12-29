@@ -1,5 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import {
   RelayAccessTokenType,
   RelayMobileClientId,
@@ -36,7 +35,6 @@ const readFetchBody = (body: BodyInit | null | undefined): string | null => {
 export const TEST_RELAY_URL = "https://relay.example.test";
 
 export interface RecordedDpopProof {
-  readonly proof: string;
   readonly method: string;
   readonly url: string;
   readonly accessToken: string | undefined;
@@ -55,14 +53,12 @@ export const makeFakeDpopSigner = (thumbprint = "thumbprint-1"): FakeDpopSigner 
     thumbprint: Effect.succeed(thumbprint),
     createProof: (input) =>
       Effect.sync(() => {
-        const proof = `dpop-proof-${++counter}:${input.method}:${new URL(input.url).pathname}`;
         proofs.push({
-          proof,
           method: input.method,
           url: input.url,
           accessToken: input.accessToken,
         });
-        return proof;
+        return `dpop-proof-${++counter}:${input.method}:${new URL(input.url).pathname}`;
       }),
   });
   return {
@@ -96,7 +92,6 @@ export interface FakeRelay {
   readonly relayUrl: string;
   readonly origin: string;
   readonly environments: Map<EnvironmentId, LinkedRelayEnvironment>;
-  readonly bootstrapCredentials: Array<string>;
   readonly connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }>;
   readonly listCalls: Array<{ readonly atMillis: number }>;
   readonly statusCalls: Array<{ readonly environmentId: EnvironmentId }>;
@@ -171,7 +166,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const listCalls: Array<{ readonly atMillis: number }> = [];
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
   let tokenSeq = 0;
-  const bootstrapCredentials: Array<string> = [];
+  let credentialSeq = 0;
   let listGate: Deferred.Deferred<void> | null = null;
 
   const linkHost: FakeRelay["linkHost"] = (host, options) => {
@@ -317,10 +312,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         const response: RelayEnvironmentConnectResponse = {
           environmentId: env.connectEnvironmentIdOverride ?? env.environmentId,
           endpoint: env.endpoint,
-          credential: `relay-bootstrap-${bootstrapCredentials.length + 1}`,
+          credential: `relay-bootstrap-${++credentialSeq}`,
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 300_000)),
         };
-        bootstrapCredentials.push(response.credential);
         return Response.json(response);
       }
 
@@ -335,7 +329,6 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     origin,
     environments,
     connectCalls,
-    bootstrapCredentials,
     listCalls,
     statusCalls,
     linkHost,

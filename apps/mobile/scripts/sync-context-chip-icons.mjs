@@ -41,7 +41,6 @@ const lucideIcons = [
   "git-pull-request-closed",
   "git-pull-request-draft",
   "image",
-  "lock",
   "message-circle",
   "messages-square",
   "mouse-pointer-click",
@@ -101,7 +100,7 @@ function bundledPath(viewBox) {
   return path;
 }
 const packageClients = await Promise.all(
-  ["copilot", "cursor", "fx", "kiro", "muse", "opencode", "pi"].map(async (name) => {
+  ["cursor", "fx", "kiro", "muse", "opencode", "pi"].map(async (name) => {
     const module = await import(
       NodeURL.pathToFileURL(
         NodePath.join(repositoryRoot, `packages/provider-${name}/src/client.ts`),

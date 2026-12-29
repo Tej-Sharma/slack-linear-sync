@@ -1,5 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
 import {
@@ -41,7 +41,7 @@ import {
   shouldReleaseTimelineAnchorForToolActivity,
 } from "../ChatView.logic";
 import type { Dispatch, RefObject } from "react";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
@@ -154,11 +154,7 @@ interface TimelineFollowInput {
   readonly routeThreadKey: string;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
-  readonly detailLoaded: boolean;
-  /** User messages and question cards; held through tool calls. */
-  readonly conversationRows: ReadonlyArray<ThreadStructureVisibleTurnItem>;
-  /** Every row while a message is anchored, else empty: only the anchor reads work rows. */
-  readonly workRows: ReadonlyArray<ThreadStructureVisibleTurnItem>;
+  readonly serverProjection: ThreadStructure | null;
   readonly threadStatus: EnvironmentThreadStatus;
   readonly activeActivityRun: ReturnType<typeof deriveThreadActivityRun>;
   readonly activeRunningTurnId: RunId | null;
@@ -218,9 +214,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     routeThreadKey,
     activeThreadKey,
     isServerThread,
-    detailLoaded,
-    conversationRows,
-    workRows,
+    serverProjection,
     threadStatus,
     activeActivityRun,
     activeRunningTurnId,
@@ -308,13 +302,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     observedRun.threadKey === activeThreadKey &&
     activeActivityRun !== null &&
     observedRun.runId !== activeActivityRun.runId
-      ? conversationRows.find(
+      ? serverProjection?.visibleTurnItems.find(
           (row) => row.item.type === "user_message" && row.item.runId === activeActivityRun.runId,
         )
       : undefined;
   const runObservation = observeTimelineRun(observedRun, {
     threadKey: activeThreadKey,
-    hydrated: !isServerThread || (detailLoaded && threadStatus === "live"),
+    hydrated: !isServerThread || (serverProjection !== null && threadStatus === "live"),
     runId: activeActivityRun?.runId ?? null,
     queued: activeActivityRun?.status === "queued",
     messageId:
@@ -486,9 +480,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     }
     stopAnchorPositioning(scroll);
     scroll.positionedAnchor = messageId;
+    // The positioning scroll moves up when the anchor sits above the view.
+    const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
+    scroll.releaseAnchorScrollHold = releaseHold;
     const isPositioning = () =>
       scroll.positionedAnchor === messageId && listShowsMessage(legendListRef.current, messageId);
+    // Releasing is idempotent, so an attempt that is no longer current (the
+    // thread switched, the user navigated) always lets go of its own hold.
     const abandon = () => {
+      releaseHold();
       if (scroll.positionedAnchor === messageId) stopAnchorPositioning(scroll);
     };
     const positionAnchor = (remainingAttempts: number) => {
@@ -506,10 +506,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           }
           return;
         }
-        // A wheel can still cancel positioning while we wait for layout. Only the
-        // scroll itself can move the timeline up without user input.
-        const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
-        scroll.releaseAnchorScrollHold = releaseHold;
+        // LegendList waits for queued layout and the animation before resolving.
         void list
           .scrollToIndex({
             index: anchorIndex,
@@ -518,9 +515,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
             viewOffset: CHAT_LIST_ANCHOR_OFFSET,
           })
           .then(() => {
-            releaseHold();
             if (legendListRef.current === list && isPositioning()) {
               scroll.settledAnchor = messageId;
+              releaseHold();
               scroll.releaseAnchorScrollHold = null;
             } else {
               abandon();
@@ -596,7 +593,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // structure), and reasoning counts as tool activity, like any work row.
   const runningTurnHasReasoning =
     activeRunningTurnId !== null &&
-    workRows.some((row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId);
+    serverProjection?.visibleTurnItems.some(
+      (row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId,
+    ) === true;
   // Z: the release scrolls, and that scroll must follow the commit that drops
   // the anchored end space; the trigger is streamed thread data. A
   // totalSize listener cannot replace it: the anchored end space can already

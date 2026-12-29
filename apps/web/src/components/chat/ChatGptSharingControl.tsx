@@ -1,5 +1,5 @@
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useId } from "react";
 import { OpenAI } from "../Icons";
@@ -29,9 +29,7 @@ export function ChatGptSharingControl({ provider }: { provider: ServerProvider |
         <span id={speedNoticeId} className="sr-only">
           {speedNotice}
         </span>
-        <TooltipPopup side="top" describesTrigger={false}>
-          {speedNotice}
-        </TooltipPopup>
+        <TooltipPopup side="top">{speedNotice}</TooltipPopup>
       </Tooltip>
       <ChatGptUsageButton size="xs" />
     </div>

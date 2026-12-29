@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed, isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -431,10 +431,17 @@ interface ProjectLookup {
 }
 
 export function projectLookup(
-  input: Pick<Parameters<typeof buildWorkList>[0], "projects" | "goals" | "placed">,
+  input: Pick<Parameters<typeof buildWorkList>[0], "threads" | "projects" | "goals" | "placed">,
 ): ProjectLookup {
   const projects = new Map(present(input.projects).map((project) => [project.id, project]));
-  const goals = present(input.goals).filter((goal) => projects.has(goal.project));
+  const titles = new Map(input.threads.map((thread) => [thread.id as string, thread.title]));
+  const goals = present(input.goals).flatMap((goal) => {
+    if (!projects.has(goal.project)) return [];
+    if (goal.text !== "") return [goal];
+    // An agent that was started empty. Its chat names it, once its first message is sent.
+    const title = titles.get(goal.chat ?? "");
+    return title === undefined ? [] : [{ ...goal, text: title }];
+  });
   const placed = new Map((input.placed ?? []).map((entry) => [entry.id, entry]));
   const partOfPage = new Map<string, ProjectPart>();
   const pageOfChat = new Map<string, string>();
