@@ -1,10 +1,10 @@
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
 import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  EnvironmentId,
   type EnvironmentSpeechStatus,
-} from "@t3tools/contracts/speech";
+} from "@t3tools/contracts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -31,7 +31,7 @@ function capture() {
   resources.use(
     stubGlobal(
       "AudioContext",
-      class extends EventTarget {
+      class {
         audioWorklet = { addModule: async () => {} };
         createMediaStreamSource() {
           return { connect() {} };

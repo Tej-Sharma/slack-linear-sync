@@ -81,7 +81,8 @@ export const Placed = Schema.Struct({
 export type Placed = typeof Placed.Type;
 export const PlacedItems = Schema.Array(Placed);
 
-const KEPT_TEXT = 500;
+/** Enough for a whole ticket or a long thread: agents read it from here. */
+const KEPT_TEXT = 4_000;
 
 export const keptItem = (item: KeptItem, priority: Priority | null): KeptItem => ({
   title: item.title,

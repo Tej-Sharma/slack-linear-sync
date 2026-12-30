@@ -6,9 +6,11 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  type ModelSelection,
+  repositoryGroupingKeyOf,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   buildNewThreadLink,

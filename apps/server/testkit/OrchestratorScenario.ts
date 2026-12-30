@@ -1,4 +1,3 @@
-import type { CommandId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
@@ -8,11 +7,12 @@ import type {
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
-} from "@t3tools/contracts/providerPolicy";
+  CommandId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
+import { TestClock } from "effect/testing";
 
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import type { RecordedCommandOutput } from "./CommandOutputRecorder.ts";

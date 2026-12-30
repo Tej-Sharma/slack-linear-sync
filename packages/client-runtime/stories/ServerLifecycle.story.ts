@@ -1,27 +1,24 @@
-import { AgentToolsList } from "@t3tools/contracts/agentTools";
 import {
+  AgentToolsList,
+  DEFAULT_SERVER_SETTINGS,
+  HostResourcesSnapshot,
   McpGatewayServers,
   McpServerIcons,
+  ProviderInstanceId,
   ProviderMcpSignInCompleteResult,
-} from "@t3tools/contracts/provider";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  HostResourcesSnapshot,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
-} from "@t3tools/contracts/resourceTelemetry";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
   ServerProviderUpdatedPayload,
   ServerSelfUpdateError,
+  UsageLimitSourceId,
+  WS_METHODS,
   type ServerConfig,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerSelfUpdateOutcome,
-} from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -94,6 +91,7 @@ const mcpFixture = () => {
     ...DEFAULT_SERVER_SETTINGS,
     defaultAutoPull: false,
     disabledSkills: [],
+    mcpGatewayEnabled: false,
     projectSettingsOverrides: {},
     secretProviders: {},
     mcpServers: {
@@ -230,16 +228,6 @@ describe("Spec: Server Self-Update Recovery", () => {
       Server.connect(host),
       Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
       Server.cancelUpdate(host),
-    );
-  });
-
-  it.effect("sends a settings save while a server update is still running", () => {
-    const host = Server.updateHost("env-update-settings-save", "boot-service");
-
-    return Story.make({ name: "update-settings-save", hosts: [host] })(
-      Server.connect(host),
-      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
-      Server.expectSettingsSaveSent(host),
     );
   });
 
@@ -842,8 +830,9 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         defaultAutoPull: true,
         disabledSkills: ["skill-a"],
       };
+      const gatewayEnabled: ServerSettings = { ...skillToggled, mcpGatewayEnabled: true };
       const v2Settings: ServerSettings = {
-        ...skillToggled,
+        ...gatewayEnabled,
         mcpServers: {
           linear: {
             enabled: true,
@@ -911,6 +900,15 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
           [WS_METHODS.mcpServerIcons]: 1,
         }),
 
+        // Toggling mcpGatewayEnabled refetches only mcpGatewayServers.
+        Server.pushSettings(host, gatewayEnabled),
+        Server.expectAtom(host, "mcpGatewayServers"),
+        Server.expectRpc(host, {
+          [WS_METHODS.toolsList]: 2,
+          [WS_METHODS.mcpGatewayServers]: 2,
+          [WS_METHODS.mcpServerIcons]: 1,
+        }),
+
         // Changing an MCP HTTP URL refreshes gateway servers, server icons, and toolsList.
         Server.pushSettings(host, v2Settings),
         Server.expectAtom(host, "mcpGatewayServers"),
@@ -918,7 +916,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "toolsList"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 2,
+          [WS_METHODS.mcpGatewayServers]: 3,
           [WS_METHODS.mcpServerIcons]: 2,
         }),
 
@@ -931,7 +929,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "mcpServerIcons"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 3,
+          [WS_METHODS.mcpGatewayServers]: 4,
           [WS_METHODS.mcpServerIcons]: 3,
         }),
 
@@ -940,7 +938,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "mcpServerIcons"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 4,
+          [WS_METHODS.mcpGatewayServers]: 5,
           [WS_METHODS.mcpServerIcons]: 4,
         }),
       );
@@ -972,7 +970,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
 
         // Settings changing while unmounted stay quiet until remount, then refetch once.
         Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.pushSettings(host, { ...baseSettings, mcpServers: {} }),
+        Server.pushSettings(host, { ...baseSettings, mcpGatewayEnabled: true }),
         Story.settle(1),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
 

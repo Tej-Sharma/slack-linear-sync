@@ -13,18 +13,19 @@ import {
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
+  type EnvironmentId,
   HOST_PRESSURE_KINDS,
-  hostPressureRanking,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
-} from "@t3tools/contracts/resourceTelemetry";
+  type RunId,
+  hostPressureRanking,
+} from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
-import { createContext, type ReactNode, use, useState } from "react";
+import { createContext, use, useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -63,8 +64,6 @@ const CollapseWarning = createContext<() => void>(() => {});
 export function HostPressurePill(props: {
   readonly onOpenThread: OpenThread;
   readonly onCollapsedHeightChange: (height: number) => void;
-  /** Shown while no machine is strained. */
-  readonly fallback: ReactNode;
 }) {
   const m = useMessages();
   const configs = useServerConfigs();
@@ -99,7 +98,7 @@ export function HostPressurePill(props: {
               ]
             : [];
         });
-  if (strained.length === 0) return props.fallback;
+  if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
   const title = m(
     only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label),

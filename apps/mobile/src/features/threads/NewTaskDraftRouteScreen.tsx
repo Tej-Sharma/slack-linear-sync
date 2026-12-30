@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   CommonActions,
   useRoute,
@@ -16,9 +16,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useProjects } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -34,7 +32,6 @@ import {
   makeNewTaskBranchCheckouts,
 } from "./new-task-branch-checkout";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "./new-task-flow-state";
-import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { AppBar } from "../../components/ui/AppBar";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 
@@ -74,9 +71,7 @@ const branchCheckouts = makeNewTaskBranchCheckouts({
       void getMessages().then((m) =>
         Dialog.alert(
           m(msg("Could not switch branch")),
-          gitCommandErrorDetail(error) ??
-            errorDisplayMessage(error, m) ??
-            m(msg("The branch could not be checked out.")),
+          errorDisplayMessage(error, m) ?? m(msg("The branch could not be checked out.")),
         ),
       );
     }
@@ -147,23 +142,6 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
         catalogState.hasConnectingEnvironment &&
         catalogState.connectionError === null));
 
-  const incomingShareId = Array.isArray(params.incomingShareId)
-    ? params.incomingShareId[0]
-    : params.incomingShareId;
-  const routeEnvironmentLoading = useEnvironmentProjectsLoading(
-    incomingShareId && initialProjectRef.environmentId
-      ? EnvironmentId.make(initialProjectRef.environmentId)
-      : null,
-  );
-  // Other environments can load first; the draft would fall back to one of their projects.
-  const waitingForShareProject = Boolean(
-    incomingShareId &&
-    initialProjectRef.environmentId &&
-    initialProjectRef.projectId &&
-    !checkoutProject &&
-    routeEnvironmentLoading,
-  );
-
   // The checkout is keyed by its request, so a reconnect that drops and
   // restores the project reads the same checkout instead of running another.
   const flowKey = newTaskFlowKey(currentRoute);
@@ -225,20 +203,23 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
 
   return (
     <>
-      {waitingForShareProject || preparingBranch ? (
+      {preparingBranch ? (
         <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
           <View className="flex-1 items-center justify-center bg-screen">
             <Text className="text-foreground">
-              {waitingForShareProject ? gt`Connecting to environment` : <T>Switching branch...</T>}
+              <T>Switching branch...</T>
             </Text>
           </View>
         </ThreadScreenFallback>
       ) : (
         <NewTaskDraftScreen
           initialProjectRef={preparedProjectRef}
-          incomingShareId={incomingShareId}
+          incomingShareId={
+            Array.isArray(params.incomingShareId)
+              ? params.incomingShareId[0]
+              : params.incomingShareId
+          }
           draftId={draftId}
-          group={params.group}
         />
       )}
     </>

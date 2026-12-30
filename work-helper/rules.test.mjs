@@ -294,3 +294,32 @@ test("knows a ticket the user's own agent made from one the user made", () => {
     "ABC-12": undefined,
   });
 });
+
+test("a message comes with the rest of its thread and what was written before it", () => {
+  const input = {
+    ...slack(message("kim", "<@U1> it is doing the thing again", 50, { thread: 60 })),
+    around: [
+      message("lee", "yesterday's news", 60 * 20),
+      message("lee", "The label printer stops after ten labels", 90),
+      message("kim", "Anyone near line 2?", 60),
+      message("lee", "I restarted it", 40, { thread: 60 }),
+      message("lee", "Lunch?", 55),
+    ],
+    people: [...people, { id: "U3", username: "lee", name: "Lee" }],
+  };
+  const { items } = build({ slack: input });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, "It is doing the thing again");
+  assert.equal(items[0].at, new Date(Number(tsOf(ago(50))) * 1000).toISOString());
+  assert.equal(
+    items[0].parts[0].text,
+    [
+      "Kim: Anyone near line 2?",
+      "Kim: @Sam it is doing the thing again",
+      "Lee: I restarted it",
+      "",
+      "Written there shortly before:",
+      "Lee: The label printer stops after ten labels",
+    ].join("\n"),
+  );
+});

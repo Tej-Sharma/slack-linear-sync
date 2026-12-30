@@ -10,8 +10,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import * as Command from "effect/cli/Command";
-import * as Flag from "effect/cli/Flag";
+import { Command, Flag } from "effect/cli";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 
 import {

@@ -18,8 +18,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
 import { useMessages, useGT, select } from "gt-react-native";
 

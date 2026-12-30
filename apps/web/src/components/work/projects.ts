@@ -1,5 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";
@@ -314,6 +313,14 @@ export const workingCount = ({ goals, others }: ProjectView) =>
 export const sessionsInside = ({ goals, others }: ProjectView): ReadonlyArray<WorkSession> =>
   [...goals.map(({ session }) => session), ...others].filter((session) => session !== null);
 
+/** Every computer where a chat of this project runs. */
+export const computersOf = (view: ProjectView): ReadonlySet<EnvironmentId> =>
+  new Set(
+    [view.main?.main ?? null, ...sessionsInside(view)].flatMap((session) =>
+      session === null ? [] : [session.thread.environmentId],
+    ),
+  );
+
 /** The project a chat belongs to, for the way back to its page. */
 export function projectOfChat(work: Work, key: string): ProjectView | null {
   return (
@@ -358,6 +365,28 @@ export function newestAgent(view: ProjectView): WorkSession | null {
 }
 
 type Lineage = Pick<EnvironmentThreadShell, "lineage">;
+
+/** The project of a chat by what is stored, also for a chat that no list has yet. */
+export function storedProjectOf(
+  projects: ReadonlyArray<Project>,
+  goals: ReadonlyArray<Goal>,
+  threadId: ThreadId,
+  read: (threadId: ThreadId) => Lineage | null,
+): Project | null {
+  const seen = new Set<ThreadId>();
+  for (let id: ThreadId | null = threadId; id !== null && !seen.has(id);) {
+    seen.add(id);
+    const goal = goals.find(({ chat, gone }) => gone !== true && chat === id);
+    const found = projects.find(
+      (project) =>
+        project.gone !== true && (project.main?.threadId === id || project.id === goal?.project),
+    );
+    if (found !== undefined) return found;
+    // Side chats, and agents that another chat started.
+    id = read(id)?.lineage.parentThreadId ?? null;
+  }
+  return null;
+}
 
 /** The chat that started this one as an agent, when the main chat of a project is above it. */
 export function starterInProject(
@@ -472,7 +501,15 @@ const chatRef = ({ thread }: WorkSession) =>
 const directlyAt = ({ thread }: WorkSession) =>
   thread.lineage.sideChat === true ? null : (thread.latestUserAuthoredMessageAt ?? null);
 
-/** What the main chat has to know about its project. It only changes when the project does. */
+const HOW_TO_USE = `## How to use this note
+- It is for every chat of this project: the main chat, its agents and side chats.
+- The texts below can be shortened, and a thread or ticket can have moved on. When you need all of it, open its link with the Slack, Linear or GitHub tools you have (Constella's apps_run can read Slack). Without such a tool, tell the user what is missing. Do not guess.
+- See what another agent did with t3_thread_read and the threadId and environmentId in its line. Look there before you do work that could overlap with an agent that is working.
+- Write to another agent with t3_thread_send only when your work depends on its work or changes the same thing. Say which goal you work on and what you need. While it works, use mode "queue".
+- An agent that you start does not get this note by itself. Put the path of this file in its task and tell it to read it first.
+- Do not post or reply anywhere for the user unless the user says so.`;
+
+/** What the chats of a project have to know about it. It only changes when the project does. */
 export function projectNote({ project, goals, others, cameIn, priority }: ProjectView): string {
   const minute = (at: string) => `${at.slice(0, 16).replace("T", " ")} UTC`;
   const section = (title: string, lines: ReadonlyArray<string>) =>
@@ -488,11 +525,12 @@ export function projectNote({ project, goals, others, cameIn, priority }: Projec
   return `${[
     `# ${asPlainWords(project.name)}`,
     "The user's work window writes this file and keeps it up to date. Do not change it.",
+    HOW_TO_USE,
     ...(project.about === "" ? [] : [`What it is for: ${asPlainWords(project.about)}`]),
     ...(priority === null ? [] : [`Priority: ${priority}`]),
     ...(isAnyDirect
       ? [
-          'The user also writes to agents directly. You are not told about that, or about the answer. Where a line below says so, read that chat with t3_thread_read before you plan with it or give it work. While it still works, send to it with mode "queue", or you are not told when it is done.',
+          'For the main chat: the user also writes to agents directly. You are not told about that, or about the answer. Where a line below says so, read that chat with t3_thread_read before you plan with it or give it work. While it still works, send to it with mode "queue", or you are not told when it is done.',
         ]
       : []),
     ...section(
@@ -558,7 +596,9 @@ export function mainBrief(
       : [
           `My work window keeps a note about this project: ${notePath}\nIt has every goal and its agent, the other chats, what came in from Slack, Linear and GitHub, and what I decided. It also says when I started an agent or wrote to one myself, because you are not told about that. It changes while we talk, so read it again before you answer a question about the project or start an agent.`,
         ]),
-    "Start agents with delegate_task and give each one the exact words of its goal as title: that is how the window knows which goal it works on. Read what an agent did with t3_thread_read.",
+    `Start agents with delegate_task and give each one the exact words of its goal as title: that is how the window knows which goal it works on.${
+      notePath === null ? "" : " Tell each one to read the note first, with its path."
+    } Read what an agent did with t3_thread_read.`,
     "Do not post or reply anywhere for me unless I say so.",
     PAGE_REQUEST,
     "Start by reading the note. Then tell me what you would do first, and change nothing yet.",
@@ -570,7 +610,9 @@ export const startRequest = (goal: string, notePath: string | null, passage: str
   [
     `Start an agent for this goal now: ${asPlainWords(goal)}`,
     `Use delegate_task and give it exactly these words as title.${
-      notePath === null ? "" : ` What came in about it is in ${notePath}`
+      notePath === null
+        ? ""
+        : ` What came in about it is in ${notePath}. Tell the agent to read that file first.`
     }`,
     passage,
   ].join("\n\n");

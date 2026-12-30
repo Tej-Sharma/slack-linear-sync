@@ -19,8 +19,8 @@ import type {
   IssueLinkedPullRequest,
   IssueState,
   IssueTemplate,
-} from "@t3tools/contracts/issue";
-import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+  PullRequestState,
+} from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -238,12 +238,16 @@ function toSystemEvent(
   const text = body.trim();
   if (text === "closed") return { kind: "closed", detail: null };
   if (text === "reopened") return { kind: "reopened", detail: null };
-  const assigned = text.startsWith("assigned to ");
-  if (assigned || text.startsWith("unassigned ")) {
-    const list = text.slice(assigned ? "assigned to ".length : "unassigned ".length);
+  if (text.startsWith("assigned to ")) {
     return {
-      kind: assigned ? "assigned" : "unassigned",
-      detail: trimmed(list.replace(/(^|\s)@/g, "$1")),
+      kind: "assigned",
+      detail: trimmed(text.slice("assigned to ".length).replace(/^@/, "")),
+    };
+  }
+  if (text.startsWith("unassigned ")) {
+    return {
+      kind: "unassigned",
+      detail: trimmed(text.slice("unassigned ".length).replace(/^@/, "")),
     };
   }
   if (text.startsWith("mentioned in ")) {
@@ -518,15 +522,14 @@ export function decodeTemplateJson(
 /**
  * Awards on every note of the issue, shaped like the merge request query so its decoder answers
  * for both: `mergeRequest` is an alias for the issue field. GitLab's `Issue` type has no
- * `awardEmoji`, so the issue's own awards are read from REST `award_emoji` instead. Notes page
- * backwards, like REST's newest-first pages, with `pageInfo` aliased to read as a forward page.
+ * `awardEmoji`, so the issue's own awards are read from REST `award_emoji` instead.
  */
 export const ISSUE_AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
   currentUser { username }
   project(fullPath: $fullPath) {
     mergeRequest: issue(iid: $iid) {
-      notes(filter: ONLY_COMMENTS, last: ${PAGE_SIZE}, before: $cursor) {
-        pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
+      notes(first: ${PAGE_SIZE}, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
         nodes { id awardEmoji { nodes { name user { username } } } }
       }
     }

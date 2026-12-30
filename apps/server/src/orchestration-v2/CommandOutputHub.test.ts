@@ -1,12 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2CommandOutputFrame,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  type ModelSelection,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2CommandOutputFrame,
+  type OrchestrationV2TurnItem,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -108,7 +110,7 @@ const writeCommandItem = (
   threadId: ThreadId,
   fields: Pick<
     Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-    "status" | "output" | "exitCode" | "savedOutputPath"
+    "status" | "output" | "exitCode"
   > & {
     readonly driver?: ProviderDriverKind;
     readonly startedAt?: DateTime.Utc;
@@ -195,7 +197,7 @@ layer("CommandOutputHub", (it) => {
         assert.equal(first.kind, "replace");
         assert.isTrue(first.running);
         let client = applyFrame(EMPTY_TERMINAL_OUTPUT, first);
-        assert.equal(client.text, "\u001b[32mbuilding\u001b[0m\n55%");
+        assert.equal(client.text, "\u001b[0;32mbuilding\u001b[0m\n55%");
 
         yield* TestClock.adjust("1 second");
         yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "1m" });
@@ -215,13 +217,11 @@ layer("CommandOutputHub", (it) => {
           status: "completed",
           exitCode: 0,
           output: "building\n100%\ndone\n",
-          savedOutputPath: "/logs/output.txt",
         });
         const final = yield* takeFrame(frames);
         assert.deepEqual(final, {
           kind: "replace",
           text: "building\n100%\ndone\n",
-          savedOutputPath: "/logs/output.txt",
           truncated: false,
           running: false,
         });

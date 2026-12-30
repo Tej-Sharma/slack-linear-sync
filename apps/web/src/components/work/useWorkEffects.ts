@@ -2,9 +2,9 @@ import { useEffect, useEffectEvent } from "react";
 
 import { useQuietThreadShells } from "~/state/entities";
 import { useWorkActions } from "./useWork";
-import { newestAgent, type ProjectView, type Work } from "./projects";
+import { type ProjectView, type Work } from "./projects";
 import { finishBlocker, isSettled, pruneMarks, pruneWorkItems, startOfDayMs } from "./work.logic";
-import { useIncoming, useIncomingMarks, usePlaced, useWorkItems, writeNote } from "./workStore";
+import { useIncoming, useIncomingMarks, usePlaced, useWorkItems, keepNotes } from "./workStore";
 
 /** What the list does by itself while it is on screen. */
 export function useWorkEffects(work: Work, nowMs: number) {
@@ -76,14 +76,8 @@ function useKeepWhatCameIn({ projects }: Work) {
 
 /** Keeps the note that the main chat and the agents of a project read up to date. */
 export function useProjectNotes(projects: ReadonlyArray<ProjectView>) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes files on the computers of the main chats, only when their text changed
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes files on the computers of the chats, only when their text changed
   useEffect(() => {
-    for (const view of projects) {
-      // Agents the user started read it too, before there is a main chat.
-      const reader = view.main?.main ?? newestAgent(view);
-      if (reader !== null && view.place !== "away") {
-        void writeNote(reader.thread.environmentId, view);
-      }
-    }
+    keepNotes(projects);
   }, [projects]);
 }

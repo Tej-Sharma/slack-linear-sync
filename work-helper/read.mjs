@@ -2,7 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 
-import { isSharedChannel } from "./rules.mjs";
+import { isSharedChannel, parseSlackLink } from "./rules.mjs";
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const LINEAR = "https://api.linear.app/graphql";
@@ -59,10 +59,10 @@ const PAGE = 100;
 const MOST_PAGES = 6;
 
 /** Everything a search finds since `sinceMs`. One answer holds 100, so it goes on from the oldest. */
-async function searchSlack(constella, query, sinceMs) {
+async function searchSlack(constella, query, sinceMs, mostPages = MOST_PAGES) {
   const found = [];
   let before = "";
-  for (let page = 0; page < MOST_PAGES; page += 1) {
+  for (let page = 0; page < mostPages; page += 1) {
     // Slack leaves out the days named by `after:` and `before:`; a day more on both sides is safe.
     const { messages } = await slackRead(constella, "slack_search_messages", {
       query: `${query} after:${dayOf(sinceMs - DAY_MS)}${before}`,
@@ -99,6 +99,18 @@ async function findMe(constella, users) {
   return more.users.find(hasMyName);
 }
 
+/** Slack allows about twenty searches a minute. */
+const MOST_CONTEXT_CHANNELS = 5;
+
+/** The channels where someone last wrote to the user, without direct chats and those in `known`. */
+function channelsAround(messages, known) {
+  const newest = messages
+    .filter(({ permalink }) => parseSlackLink(permalink)?.channel.startsWith("D") === false)
+    .toSorted((left, right) => Number(right.timestamp) - Number(left.timestamp))
+    .map(({ channel }) => channel);
+  return [...new Set(newest)].filter((name) => !known.has(name)).slice(0, MOST_CONTEXT_CHANNELS);
+}
+
 /** `channels`: names of channels where every message counts, not only those to the user. */
 export async function readSlack(constella, channels, nowMs) {
   const sinceMs = nowMs - LOOK_BACK_MS;
@@ -109,18 +121,23 @@ export async function readSlack(constella, channels, nowMs) {
     Promise.all(queries.map((query) => searchSlack(constella, query, sinceMs))).then((all) =>
       all.flat(),
     );
-  const messages = await search([
-    "to:me",
-    `<@${me.id}>`,
-    "from:me",
-    ...channels.map((name) => `in:#${name}`),
-  ]);
+  const toMe = await search(["to:me", `<@${me.id}>`]);
+  const messages = await search(["from:me", ...channels.map((name) => `in:#${name}`)]);
+  messages.push(...toMe);
   // A guest often answers without naming the user, so shared channels are read in full.
   const shared = new Set(messages.map(({ channel }) => channel).filter(isSharedChannel));
   messages.push(...(await search([...shared].map((name) => `in:#${name}`))));
+  // The rest of a thread, and what was written before it, often says what a message is about.
+  const around = await Promise.all(
+    channelsAround(toMe, new Set([...channels, ...shared])).map((name) =>
+      // Without it the list is still right.
+      searchSlack(constella, `in:#${name}`, sinceMs, 1).catch(() => []),
+    ),
+  );
   return {
     me: me.id,
     sinceMs,
+    around: around.flat(),
     isPeopleListFull: users.length >= MOST_PEOPLE,
     people: [...new Map([...users, me].map((user) => [user.id, user])).values()]
       .filter((user) => !user.deleted)

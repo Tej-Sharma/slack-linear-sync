@@ -22,16 +22,14 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
-import { makeManagedTunnelRecovery } from "./managedTunnelStartup.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
@@ -297,10 +295,7 @@ describe("CloudManagedEndpointRuntime", () => {
 
       // An unregistration is not a registration, so the registration timeout still recovers.
       yield* TestClock.adjust(Duration.minutes(3));
-      expect(Option.getOrNull(yield* Stream.runHead(runtime.recoveryRequests))).toMatchObject({
-        config,
-        tunnelRejected: false,
-      });
+      expect(Option.getOrNull(yield* Stream.runHead(runtime.recoveryRequests))).toEqual(config);
 
       yield* Queue.offer(
         output,
@@ -564,10 +559,9 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(yield* Queue.take(fixture.started)).toBe(0);
       yield* fixture.emit(0, quicDialWarning.repeat(30));
       if (failure === "spawn") {
-        expect(Option.getOrNull(yield* Stream.runHead(runtime.recoveryRequests))).toMatchObject({
-          config: tunnelConfig,
-          tunnelRejected: false,
-        });
+        expect(Option.getOrNull(yield* Stream.runHead(runtime.recoveryRequests))).toEqual(
+          tunnelConfig,
+        );
         yield* runtime.applyConfig(tunnelConfig);
       } else {
         expect(yield* Queue.take(fixture.started)).toBe(1);
@@ -805,75 +799,13 @@ describe("CloudManagedEndpointRuntime", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  const rejectedLine =
-    '2026-09-15T06:30:43Z ERR Register tunnel error from server side error="Failed to get tunnel" connIndex=0 event=0 ip=198.41.200.23\n';
-
-  it.effect("wakes a backed-off recovery and preserves rejection across queued exits", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeTransportSpawner();
-      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
-      yield* runtime.applyConfig(tunnelConfig);
-      yield* fixture.observe(runtime, 0);
-      let calls = 0;
-      const recover = yield* makeManagedTunnelRecovery({
-        recover: () =>
-          Effect.sync(() => {
-            calls += 1;
-            return true;
-          }),
-        isRetryable: () => false,
-      });
-      yield* recover(tunnelConfig);
-      for (const minutes of [4, 8, 16, 30]) {
-        const attempt = yield* recover(tunnelConfig).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.minutes(minutes - 1));
-        expect(attempt.pollUnsafe()).toBeUndefined();
-        yield* TestClock.adjust(Duration.minutes(1));
-        yield* Fiber.join(attempt);
-      }
-      const resume = yield* Deferred.make<void>();
-      const superseded = yield* Deferred.make<void>();
-      yield* runtime.recoveryRequests.pipe(
-        Stream.runForEach((request) =>
-          Effect.gen(function* () {
-            if (!(yield* recover(request.config, request))) {
-              yield* Deferred.succeed(superseded, undefined);
-              yield* Deferred.await(resume);
-            }
-          }),
-        ),
-        Effect.forkChild,
-      );
-      yield* runtime.requestRecovery(tunnelConfig);
-      yield* TestClock.adjust(Duration.minutes(1));
-      expect(calls).toBe(5);
-      yield* fixture.observe(runtime, 0, rejectedLine.repeat(4));
-      yield* Deferred.await(superseded);
-      // A normal request replaces the rejection before the serial consumer resumes.
-      yield* runtime.requestRecovery({ ...tunnelConfig });
-      yield* Deferred.succeed(resume, undefined);
-      yield* TestClock.adjust(Duration.seconds(59));
-      expect(calls).toBe(5);
-      yield* TestClock.adjust(Duration.seconds(1));
-      expect(calls).toBe(6);
-      // Still rejected after that recovery: the relay must see backoff, not a call every two minutes.
-      yield* fixture.observe(runtime, 0, rejectedLine.repeat(4));
-      yield* TestClock.adjust(Duration.seconds(239));
-      expect(calls).toBe(6);
-      yield* TestClock.adjust(Duration.seconds(1));
-      expect(calls).toBe(7);
-    }),
-  );
-
   it.effect("recovers a rejected tunnel without waiting for the connector to exit", () =>
     Effect.gen(function* () {
       const output = yield* Queue.unbounded<Uint8Array>();
       const firstBatchObserved = yield* Deferred.make<void>();
       const secondBatchObserved = yield* Deferred.make<void>();
-      const recoveryRequested =
-        yield* Deferred.make<ManagedEndpointRuntime.CloudManagedEndpointRecoveryRequest>();
-      const recoveryRetried =
-        yield* Deferred.make<ManagedEndpointRuntime.CloudManagedEndpointRecoveryRequest>();
+      const recoveryRequested = yield* Deferred.make<RelayManagedEndpointRuntimeConfig>();
+      const recoveryRetried = yield* Deferred.make<RelayManagedEndpointRuntimeConfig>();
       let recoveryRequestCount = 0;
       const spawned: Array<number> = [];
       const encoder = new TextEncoder();
@@ -904,6 +836,9 @@ describe("CloudManagedEndpointRuntime", () => {
         connectorToken: "token",
         tunnelId: "deleted-tunnel",
       };
+      const rejectedLine =
+        '2026-09-15T06:30:43Z ERR Register tunnel error from server side error="Failed to get tunnel" connIndex=0 event=0 ip=198.41.200.23\n';
+
       yield* runtime.recoveryRequests.pipe(
         Stream.runForEach((requested) => {
           recoveryRequestCount += 1;
@@ -934,17 +869,11 @@ describe("CloudManagedEndpointRuntime", () => {
 
       yield* Queue.offer(output, encoder.encode(rejectedLine));
 
-      expect(yield* Deferred.await(recoveryRequested)).toMatchObject({
-        config,
-        tunnelRejected: true,
-      });
+      expect(yield* Deferred.await(recoveryRequested)).toEqual(config);
 
       yield* Queue.offer(output, encoder.encode(rejectedLine.repeat(4)));
 
-      expect(yield* Deferred.await(recoveryRetried)).toMatchObject({
-        config,
-        tunnelRejected: true,
-      });
+      expect(yield* Deferred.await(recoveryRetried)).toEqual(config);
       expect(spawned).toEqual([600]);
     }),
   );
@@ -972,13 +901,7 @@ describe("CloudManagedEndpointRuntime", () => {
           return handle;
         }),
       );
-      const runtime = yield* buildCloudManagedEndpointRuntime(
-        spawner,
-        layerRelayClientAvailable,
-        unusedHttpClient,
-        emptySecretStoreLayer,
-        { GODEBUG: "tlskyber=0" },
-      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
 
       yield* runtime.applyConfig({
         providerKind: "cloudflare_tunnel",
@@ -1036,8 +959,6 @@ describe("CloudManagedEndpointRuntime", () => {
         "token-1",
         "token-2",
       ]);
-      // regression: #28453 a GODEBUG setting Go has removed stops cloudflared at startup
-      expect(spawned.map((command) => command.options.env?.GODEBUG)).toEqual(["", ""]);
       expect(spawned.map((command) => command.options.stdout)).toEqual(["pipe", "pipe"]);
       expect(spawned.map((command) => command.options.stderr)).toEqual(["pipe", "pipe"]);
       expect(spawned.map((command) => command.options.detached)).toEqual([false, false]);
@@ -1200,7 +1121,6 @@ describe("CloudManagedEndpointRuntime", () => {
         const releaseInstall = yield* Deferred.make<void>();
         const pruned = yield* Deferred.make<void>();
         const spawned = yield* Queue.unbounded<string>();
-        const olderOutput = yield* Queue.unbounded<Uint8Array>();
         const olderStopped = yield* Deferred.make<void>();
         const output = yield* Queue.unbounded<Uint8Array>();
         const spawner = ChildProcessSpawner.make((command) =>
@@ -1214,9 +1134,9 @@ describe("CloudManagedEndpointRuntime", () => {
                   Deferred.doneUnsafe(olderStopped, Effect.void);
                 }
               },
-              output: Stream.fromQueue(
-                executable === pinnedClient.executablePath ? output : olderOutput,
-              ),
+              ...(executable === pinnedClient.executablePath
+                ? { output: Stream.fromQueue(output) }
+                : {}),
             });
             yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
             return handle;
@@ -1253,19 +1173,6 @@ describe("CloudManagedEndpointRuntime", () => {
         yield* Deferred.succeed(releaseInstall, undefined);
         expect(yield* Queue.take(spawned)).toBe(pinnedClient.executablePath);
         expect(Option.isNone(yield* Deferred.poll(olderStopped))).toBe(true);
-
-        // The detached process still reports output while the replacement registers.
-        const stale = yield* Stream.runHead(runtime.recoveryRequests).pipe(Effect.forkChild);
-        yield* Queue.offer(
-          olderOutput,
-          new TextEncoder().encode(
-            rejectedLine.repeat(4) +
-              "2026-10-08T00:00:00Z INF Registered tunnel connection connIndex=0\n",
-          ),
-        );
-        yield* Stream.runHead(runtime.tunnelConnected);
-        yield* TestClock.adjust(Duration.zero);
-        expect(stale.pollUnsafe()).toBeUndefined();
 
         yield* Queue.offer(
           output,
@@ -1329,7 +1236,7 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
-  it.effect.each(["spawn failure", "early exit"])("keeps the tunnel on relay %s", (failure) =>
+  it.effect("keeps the older connector when the updated relay client fails to start", () =>
     Effect.gen(function* () {
       const olderClient = {
         status: "available",
@@ -1345,8 +1252,6 @@ describe("CloudManagedEndpointRuntime", () => {
       } as const;
       let installed = false;
       let olderKilled = false;
-      let nextPid = 7;
-      const failed = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const releaseInstall = yield* Deferred.make<void>();
       const pinnedAttempted = yield* Deferred.make<void>();
       const spawner = ChildProcessSpawner.make((command) =>
@@ -1354,13 +1259,6 @@ describe("CloudManagedEndpointRuntime", () => {
           const executable = ChildProcess.isStandardCommand(command) ? command.command : "";
           if (executable === pinnedClient.executablePath) {
             yield* Deferred.succeed(pinnedAttempted, undefined);
-            if (failure === "early exit") {
-              return makeHandle({
-                pid: nextPid++,
-                onKill: () => {},
-                exitCode: Deferred.await(failed),
-              });
-            }
             return yield* PlatformError.systemError({
               _tag: "PermissionDenied",
               module: "ChildProcess",
@@ -1369,9 +1267,6 @@ describe("CloudManagedEndpointRuntime", () => {
           }
           const handle = makeHandle({
             pid: 6,
-            output: Stream.make(
-              new TextEncoder().encode("INF Registered tunnel connection connIndex=0\n"),
-            ),
             onKill: () => {
               olderKilled = true;
             },
@@ -1403,14 +1298,10 @@ describe("CloudManagedEndpointRuntime", () => {
       const config = { providerKind: "cloudflare_tunnel", connectorToken: "token" } as const;
       expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
 
-      yield* Stream.runHead(runtime.tunnelConnected);
       yield* Deferred.succeed(releaseInstall, undefined);
       yield* Deferred.await(pinnedAttempted);
-      yield* TestClock.adjust(Duration.zero);
-      yield* Deferred.succeed(failed, ChildProcessSpawner.ExitCode(1));
-      yield* TestClock.adjust(Duration.zero);
-      expect(olderKilled).toBe(false);
       expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
+      expect(olderKilled).toBe(false);
     }),
   );
 });

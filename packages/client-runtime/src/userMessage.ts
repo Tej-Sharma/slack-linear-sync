@@ -1,20 +1,19 @@
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  GuestMessageAttribution,
-  OrchestrationMessageContext,
-  ReviewCommentContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type {
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2IdleCompaction,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserMessageInputIntent,
-} from "@t3tools/contracts/orchestrationV2";
+import {
+  type ChatAttachment,
+  type ChatFileAttachment,
+  type ComposerContextRecord,
+  type GuestMessageAttribution,
+  type OrchestrationMessageContext,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2IdleCompaction,
+  type OrchestrationV2UserMessageInputIntent,
+  type ReviewCommentContextRecord,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -39,6 +38,23 @@ export const IDLE_COMPACTION_TITLES = {
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
+
+/** The kind of the link that tells an agent which project of the work window its chat is in. */
+export const PROJECT_LINE_KIND = "work-project";
+const PROJECT_LINE = new RegExp(
+  String.raw`\s*\[[^[\]\n]*\]\(t3-context://v1/${PROJECT_LINE_KIND}/[^\s)]+\)\s*$`,
+);
+
+export const hasProjectLine = (text: string) => PROJECT_LINE.test(text);
+
+/** What the user wrote, without the project that was added for the agent. */
+export const withoutProjectLine = (text: string) => text.replace(PROJECT_LINE, "");
+
+/** The project line that belongs at the end of a message again after the user edited it. */
+export function projectLineOf(context: OrchestrationMessageContext | undefined): string {
+  const record = context?.records.find(({ kind }) => kind === PROJECT_LINE_KIND);
+  return record === undefined ? "" : `\n\n${formatComposerContextReference(record)}`;
+}
 
 /** A recording shown as a player already has a visible attachment. Hide its inline file reference. */
 export function withoutVoiceReferences(
@@ -185,7 +201,7 @@ export function resolveUserMessagePresentation(message: {
   }
   return {
     // The agent needs words to start a turn; people sent only the attachments.
-    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : withoutProjectLine(message.text),
     attribution:
       message.createdBy !== "agent"
         ? null
@@ -200,28 +216,6 @@ type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0]
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
 
-function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined) {
-  return intent === "steer" || intent === "promoted_queued_to_steer";
-}
-
-/** What the label on a user message says about its delivery, or null for no label. */
-export function resolveUserMessageDelivery(input: {
-  readonly intent: OrchestrationV2UserMessageInputIntent | undefined;
-  readonly status: OrchestrationV2TurnItem["status"] | undefined;
-  readonly continuesSteer: boolean;
-}): {
-  readonly isSteer: boolean;
-  readonly state: "unread" | "cancelled" | "failed" | "delivered";
-} | null {
-  const isSteer = isSteerIntent(input.intent);
-  // A queued message whose turn could not start is failed.
-  if (input.status === "failed") return { isSteer, state: "failed" };
-  if (!isSteer) return null;
-  if (input.status === "cancelled") return { isSteer, state: "cancelled" };
-  if (input.continuesSteer) return null;
-  return { isSteer, state: input.status === "pending" ? "unread" : "delivered" };
-}
-
 export function resolveUserMessageGrouping(
   message: GroupableUserMessage | undefined,
   previous: GroupableUserMessage | undefined,
@@ -229,7 +223,8 @@ export function resolveUserMessageGrouping(
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
-  const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
+  const isSteer = (value: GroupableUserMessage | undefined) =>
+    value?.inputIntent === "steer" || value?.inputIntent === "promoted_queued_to_steer";
   const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
   return {
     groupedWithPrevious,

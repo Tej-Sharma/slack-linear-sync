@@ -1,4 +1,3 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
@@ -6,8 +5,7 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import {
   findSearchTokenRanges,
   splitSearchText,
@@ -26,6 +24,16 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
+
+const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
+  server: "server.rack",
+  cloud: "cloud",
+  linux: "terminal",
+  desktop: "desktopcomputer",
+  laptop: "laptopcomputer",
+  "mac-mini": "macmini",
+  "mac-studio": "macstudio",
+};
 
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
@@ -181,7 +189,6 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
-  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
@@ -289,7 +296,7 @@ export function renderThreadRowToken(
         />
       );
     case "projectName":
-      if (!content.projectDisplayName) return null;
+      if (!content.project?.title) return null;
       return (
         <Text
           fontSize={13}
@@ -300,7 +307,7 @@ export function renderThreadRowToken(
           ellipsizeMode="tail"
           style={dimStyle}
         >
-          {content.projectDisplayName}
+          {content.project.title}
         </Text>
       );
     case "environment": {

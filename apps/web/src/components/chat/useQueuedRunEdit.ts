@@ -8,31 +8,33 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  EnvironmentContextRecord,
-  ResponseContextRecord,
-  OrchestrationMessageContext,
-  ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+  type ComposerContextRecord,
+  type EnvironmentContextRecord,
+  type ResponseContextRecord,
+  type EnvironmentId,
+  type MessageId,
+  type ModelSelection,
+  type OrchestrationMessageContext,
+  type PreviewAnnotationPayload,
+  type RunId,
+  type ScopedThreadRef,
+  type ThreadContextRecord,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
-import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
@@ -52,6 +54,11 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import {
+  PROJECT_LINE_KIND,
+  projectLineOf,
+  withoutProjectLine,
+} from "@t3tools/client-runtime/user-message";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
@@ -73,7 +80,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
-  environmentFileUploadLimit,
+  environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -133,7 +140,8 @@ async function submitQueuedRunEdit(input: {
 }): Promise<string | null> {
   const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
-  const editText = trimMessageText(content.prompt);
+  const prompt = trimMessageText(content.prompt);
+  const editText = prompt === "" ? "" : `${prompt}${projectLineOf(editing.context)}`;
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const m = await getMessages();
@@ -145,7 +153,10 @@ async function submitQueuedRunEdit(input: {
           environmentId,
           attachmentUploadsCapabilityKnown: config !== null,
           supportsAttachmentUploads: config !== null,
-          ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
+          maxFileAttachmentBytes: environmentFileAttachmentBytes(
+            config,
+            readPreparedConnection(environmentId),
+          ),
         },
         m,
       );
@@ -233,8 +244,7 @@ export function useQueuedRunEdit(input: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly threadDraftTarget: ComposerThreadTarget;
   readonly activeThreadId: ThreadId | null;
-  readonly serverProjection: Pick<ThreadStructure, "thread" | "runs" | "messages"> | null;
-  readonly openQuestionCount: number;
+  readonly serverProjection: ThreadStructure | null;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
 }) {
@@ -246,7 +256,6 @@ export function useQueuedRunEdit(input: {
     threadDraftTarget,
     activeThreadId,
     serverProjection,
-    openQuestionCount,
     promptRef,
     composerRef,
   } = input;
@@ -283,6 +292,8 @@ export function useQueuedRunEdit(input: {
     (editing.context?.records ?? []).every(
       (record) =>
         isDraftOwnedRecord(record) ||
+        // Sending it from the stash adds the project again.
+        record.kind === PROJECT_LINE_KIND ||
         "attachmentId" in record ||
         (record.kind === "response" && record.contextId === editing.originalReplyContextId),
     );
@@ -322,11 +333,9 @@ export function useQueuedRunEdit(input: {
     } else discardQueuedEditDraft(target);
   };
 
-  const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
-
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
   const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null || isSaveInFlight()) return;
+    if (activeThreadId === null) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
@@ -336,7 +345,7 @@ export function useQueuedRunEdit(input: {
     )
       return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
-    const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
+    const sentText = stripAttachmentOnlyBootstrapPrompt(withoutProjectLine(request.text));
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;
     const referenced = new Set(collectInlineContextIds(sentText));
@@ -479,7 +488,9 @@ export function useQueuedRunEdit(input: {
   const resumeBlocked =
     savedEditRun !== undefined &&
     serverProjection !== null &&
-    queuedRunEditBlockedReason({ openQuestionCount }) !== null;
+    queuedRunEditBlockedReason({
+      openQuestionCount: derivePendingThreadRequests(serverProjection).userInputs.length,
+    }) !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved draft and its message load from outside React
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
@@ -493,7 +504,7 @@ export function useQueuedRunEdit(input: {
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
-    if (editing === null || isSaveInFlight()) return;
+    if (editing === null) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
     focusComposerSoon();
@@ -659,11 +670,8 @@ export function useQueuedRunEdit(input: {
     });
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
-    const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
-    const replacedByAnotherEdit = activeEdit !== undefined && activeEdit !== editing;
     // Once the edit has closed, there are no newer changes left to save again.
-    // Nor should a settled save overwrite a different edit's error state.
-    if (!replacedByAnotherEdit && (current || !changedAfterSave)) {
+    if (current || !changedAfterSave) {
       setThreadError(
         editing.threadId,
         changedAfterSave
@@ -699,6 +707,7 @@ export function useQueuedRunEdit(input: {
     if (currentRouteThreadKeyRef.current === editKey) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
+      focusComposerSoon();
     }
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.

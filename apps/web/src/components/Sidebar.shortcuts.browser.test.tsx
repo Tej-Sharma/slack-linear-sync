@@ -1,9 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   type OrchestrationV2Command,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,6 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { openApp } from "../../test/openApp";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer.
@@ -63,19 +62,28 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  await using app = await openApp(path(first.id));
+  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -84,7 +92,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(app.router.history.location.pathname).toBe(path(second.id));
+    expect(router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -92,7 +100,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(app.router.history.location.pathname).toBe(path(second.id));
+  expect(router.history.location.pathname).toBe(path(second.id));
 });
 
 it("moves between tasks with T3's thread keys", async () => {
@@ -447,7 +455,7 @@ async function openProjectWork(
     }),
   );
   // The first message of a new chat. It stays on its way, as nothing here can start one.
-  const launched: Array<{ readonly threadId: string }> = [];
+  const launched: Array<{ readonly threadId: string; readonly initialMessage?: unknown }> = [];
   disposables.use(
     answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (launch: { readonly threadId: string }) => {
       launched.push(launch);
@@ -560,12 +568,21 @@ it("keeps what the user asks an agent away from the main chat, and nothing else"
     await userEvent.click(page.getByTestId("composer-editor"));
     await userEvent.keyboard(`${text}{Enter}`);
     return await vi.waitFor(() => {
-      const message = app.sent.find((one) => one.type === "message.dispatch" && one.text === text);
-      expect(message).toMatchObject({ threadId });
+      const message = app.sent.find(
+        (one) => one.type === "message.dispatch" && one.text.startsWith(text),
+      );
+      // Every chat of the project is told about it.
+      expect(message).toMatchObject({
+        threadId,
+        text: expect.stringContaining("t3-context://v1/work-project/"),
+        context: { records: [{ payload: { note: expect.stringContaining(".work-project-") } }] },
+      });
       return message!;
     });
   };
   const quiet = () => app.sent.filter(({ type }) => type.startsWith("delegated_task."));
+  // From then on the window knows where the notes of this computer are.
+  await vi.waitFor(() => expect(app.note()).toContain("# Invoices"));
   await write("Invoices-main", "How far are we?");
   await write("Invoices-side", "What is a card?");
   const { commandId } = await write("Invoices-agent", "What did you find?");
@@ -615,6 +632,9 @@ it("starts an empty agent in a project, without the main chat", async () => {
     expect(app.launched).toHaveLength(1);
     expect(app.goals()).toMatchObject([{ text: "", chat: app.launched[0]!.threadId }]);
   }, SENT);
+  expect(JSON.stringify(app.launched[0])).toMatch(
+    /Read the note before.*\.work-project-|\.work-project-.*Read the note before/,
+  );
   expect(app.sent).toEqual([]);
 });
 
@@ -654,6 +674,9 @@ it("starts the agent of a goal in its own chat", async () => {
     expect(app.launched).toHaveLength(1);
     expect(app.goals()).toMatchObject([{ text: "Take a code", chat: app.launched[0]!.threadId }]);
   }, SENT);
+  expect(JSON.stringify(app.launched[0])).toMatch(
+    /Read the note before.*\.work-project-|\.work-project-.*Read the note before/,
+  );
   expect(app.sent).toEqual([]);
 });
 
@@ -675,7 +698,14 @@ it("starts an agent from an agent's answer without the main chat", async () => {
 it("omits Start new agent from a selected reply outside projects", async () => {
   const thread = threadWithHistory("standalone", 1);
   using _environment = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
   const paragraph = page.getByText("Answer 0 for standalone.");
   await expect.element(paragraph).toBeVisible();
   await userEvent.tripleClick(paragraph);

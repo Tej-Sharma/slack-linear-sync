@@ -1,6 +1,4 @@
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { foldSearchText } from "@t3tools/shared/path";
+import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@t3tools/contracts";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { mSource, msg, select, part } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
@@ -23,12 +21,12 @@ type UpdateRequiredProvider = Pick<
 >;
 
 function matchingUpdateRequiredModels(provider: UpdateRequiredProvider, searchQuery: string) {
-  const query = foldSearchText(searchQuery.trim());
+  const query = searchQuery.trim().toLocaleLowerCase();
   return (provider.updateRequiredModels ?? []).filter(
     (model) =>
       query.length === 0 ||
-      foldSearchText(model.name).includes(query) ||
-      foldSearchText(model.slug).includes(query),
+      model.name.toLocaleLowerCase().includes(query) ||
+      model.slug.toLocaleLowerCase().includes(query),
   );
 }
 

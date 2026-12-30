@@ -3,7 +3,8 @@ import {
   runAtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
@@ -14,12 +15,15 @@ import {
   useLocalStorage,
   writeLocalStorageValue,
 } from "~/hooks/useLocalStorage";
+import { setMessageProjectFinder } from "~/lib/messageProject";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readThreadShell } from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import {
+  asPlainWords,
   IncomingAnswer,
   IncomingMarks,
   isSameWork,
@@ -29,7 +33,14 @@ import {
   type IncomingMark,
   type WorkItem,
 } from "./work.logic";
-import { noteFile, projectNote, type ProjectView } from "./projects";
+import {
+  computersOf,
+  noteFile,
+  projectNote,
+  sessionsInside,
+  storedProjectOf,
+  type ProjectView,
+} from "./projects";
 import { Goals, PlacedItems, Projects, type Goal, type Placed, type Project } from "./projectData";
 import { TaskPages, type TaskPage } from "./taskPage";
 
@@ -51,6 +62,7 @@ const PROJECTS_KEY = "t3code:work-projects:v1";
 const GOALS_KEY = "t3code:work-goals:v1";
 const PLACED_KEY = "t3code:work-placed:v1";
 const HOME_KEY = "t3code:work-home:v1";
+const FOLDERS_KEY = "t3code:work-folders:v1";
 
 const REFRESH_MS = 15_000;
 const SETTLE_MS = 500;
@@ -265,25 +277,73 @@ async function syncShared(home: Computer, incoming: IncomingAnswer) {
   }
 }
 
-/** Where the main chat finds the note about its project, or null while its computer is away. */
+const Folders = Schema.Record(Schema.String, Schema.String);
+const NO_FOLDERS: typeof Folders.Type = {};
+
+/** Where the chats of a project find the note about it. Null for a computer never seen before. */
 export function notePath(environmentId: EnvironmentId, projectId: string): string | null {
-  const computer = connectedComputers().find((one) => one.environmentId === environmentId);
-  return computer === undefined ? null : `${computer.folder}/${noteFile(projectId)}`;
+  // A message can be sent before its computer is connected, and goes out once it is.
+  const known = readLocalStorageValue(FOLDERS_KEY, NO_FOLDERS, Folders);
+  const folder =
+    connectedComputers().find((one) => one.environmentId === environmentId)?.folder ??
+    known[environmentId];
+  if (folder === undefined) return null;
+  if (known[environmentId] !== folder) {
+    const next = { ...known, [environmentId]: folder };
+    writeLocalStorageValue(FOLDERS_KEY, next, NO_FOLDERS, Folders);
+  }
+  return `${folder}/${noteFile(projectId)}`;
 }
 
 /** The notes this window wrote, so that one is only written again when it changed. */
 const writtenNotes = new Map<string, string>();
 
-/** Tells the main chat what else goes on in its project. It reads the note when it needs to. */
+/** Tells the chats of a project what else goes on in it. They read the note when they need to. */
 export async function writeNote(environmentId: EnvironmentId, view: ProjectView) {
   const computer = connectedComputers().find((one) => one.environmentId === environmentId);
   if (computer === undefined) return;
+  // Remembers the folder too.
+  notePath(environmentId, view.project.id);
   const file = noteFile(view.project.id);
   const [key, note] = [`${environmentId} ${file}`, projectNote(view)];
   if (writtenNotes.get(key) === note) return;
   writtenNotes.set(key, note);
   if (!(await writeText(computer, file, note))) writtenNotes.delete(key);
 }
+
+/** The projects as they were last on screen, with the chats in them. */
+const shownProjects = new Map<string, ProjectView>();
+const inProject = (view: ProjectView, environmentId: EnvironmentId, threadId: ThreadId) =>
+  [view.main?.main, ...sessionsInside(view)].some(
+    (session) => session?.thread.id === threadId && session.thread.environmentId === environmentId,
+  );
+
+/** Keeps the note of each project up to date on every computer where a chat of it runs. */
+export function keepNotes(views: ReadonlyArray<ProjectView>) {
+  for (const view of views) {
+    shownProjects.set(view.project.id, view);
+    if (view.place === "away") continue;
+    for (const environmentId of computersOf(view)) void writeNote(environmentId, view);
+  }
+}
+
+setMessageProjectFinder((environmentId, threadId) => {
+  const projects = readProjects().filter(({ gone }) => gone !== true);
+  const shown = [...shownProjects.values()].find((view) =>
+    inProject(view, environmentId, threadId),
+  );
+  const project =
+    projects.find(({ id }) => id === shown?.project.id) ??
+    storedProjectOf(projects, readLocalStorageValue(GOALS_KEY, NO_GOALS, Goals), threadId, (id) =>
+      readThreadShell(scopeThreadRef(environmentId, id)),
+    );
+  const note = project === null ? null : notePath(environmentId, project.id);
+  if (project === null || note === null) return null;
+  // A new agent can be the first of its project on this computer.
+  const view = shownProjects.get(project.id);
+  if (view !== undefined) void writeNote(environmentId, view);
+  return { id: project.id, name: asPlainWords(project.name), about: project.about, note };
+});
 
 async function runRound() {
   const home = await readHome();

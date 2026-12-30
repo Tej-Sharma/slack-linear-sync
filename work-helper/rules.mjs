@@ -57,7 +57,13 @@ export function plainSlackText(text, nameById) {
  * `people` are the humans of the workspace. Guests in shared channels count too; apps do not. When
  * the list was too short for everyone, someone who is not on it counts as a person.
  */
-export function slackConversations({ messages, people, me, isPeopleListFull = false }) {
+export function slackConversations({
+  messages,
+  people,
+  me,
+  isPeopleListFull = false,
+  around = [],
+}) {
   const nameById = new Map(people.map((person) => [person.id, person.name]));
   const personByUsername = new Map(people.map((person) => [person.username, person]));
   const personOf = ({ user, channel }) => {
@@ -67,24 +73,27 @@ export function slackConversations({ messages, people, me, isPeopleListFull = fa
     if (!isGuest && !isPeopleListFull) return undefined;
     return { id: `guest:${user}`, isGuest, name: user[0].toUpperCase() + user.slice(1) };
   };
-  const seen = new Map();
-  for (const message of messages) {
-    const link = parseSlackLink(message.permalink);
-    const person = personOf(message);
-    if (link === null || person === undefined) continue;
-    seen.set(`${link.channel}/${link.ts}`, {
-      channel: link.channel,
-      channelName: message.channel,
-      ts: link.ts,
-      thread: link.thread,
-      atMs: msOf(link.ts),
-      url: message.permalink,
-      person,
-      mentionsMe: message.text.includes(`<@${me}>`),
-      text: plainSlackText(message.text, nameById),
-    });
-  }
-  const sorted = [...seen.values()].sort((left, right) => left.atMs - right.atMs);
+  const inOrder = (found) => {
+    const seen = new Map();
+    for (const message of found) {
+      const link = parseSlackLink(message.permalink);
+      const person = personOf(message);
+      if (link === null || person === undefined) continue;
+      seen.set(`${link.channel}/${link.ts}`, {
+        channel: link.channel,
+        channelName: message.channel,
+        ts: link.ts,
+        thread: link.thread,
+        atMs: msOf(link.ts),
+        url: message.permalink,
+        person,
+        mentionsMe: message.text.includes(`<@${me}>`),
+        text: plainSlackText(message.text, nameById),
+      });
+    }
+    return [...seen.values()].sort((left, right) => left.atMs - right.atMs);
+  };
+  const sorted = inOrder(messages);
   const threadRoots = new Set(
     sorted.filter((m) => m.thread !== m.ts).map((m) => `${m.channel}/${m.thread}`),
   );
@@ -103,8 +112,41 @@ export function slackConversations({ messages, people, me, isPeopleListFull = fa
     if (conversation) conversation.messages.push(message);
     else conversations.set(key, { key, messages: [message] });
   }
-  return [...conversations.values()];
+  // `around` are other messages of the same channels. They start no conversation of their own.
+  const everything = inOrder([...around, ...messages]);
+  return [...conversations.values()].map((conversation) => {
+    const [first] = conversation.messages;
+    const own = new Set(conversation.messages.map((message) => message.ts));
+    const others = everything.filter(
+      (message) => message.channel === first.channel && !own.has(message.ts),
+    );
+    const startMs = Math.min(first.atMs, msOf(first.thread));
+    return {
+      ...conversation,
+      rest: others.filter((message) => message.thread === first.thread),
+      before: others
+        .filter(
+          (message) =>
+            message.thread === message.ts &&
+            message.atMs < startMs &&
+            startMs - message.atMs <= BEFORE_MS,
+        )
+        .slice(-MOST_BEFORE),
+    };
+  });
 }
+
+/** How far back, and how many messages, say what a conversation is about. */
+const BEFORE_MS = 2 * 3_600_000;
+const MOST_BEFORE = 6;
+
+const linesOf = (messages) =>
+  messages
+    .map(
+      (message) =>
+        `${message.person.name}: ${message.text === "" ? "(a file or a card)" : message.text}`,
+    )
+    .join("\n");
 
 const shorten = (text, max) => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 /** The first line that says something, without the user's own name around it and without links. */
@@ -129,7 +171,7 @@ function lastDirectReplies(conversations, me) {
 }
 
 function slackItem(conversation, { me, people, startMs }, directReplies, teams) {
-  const { messages } = conversation;
+  const { messages, rest, before } = conversation;
   const last = messages.at(-1);
   const lastMineMs = Math.max(
     messages.findLast((message) => message.person.id === me)?.atMs ?? 0,
@@ -159,12 +201,10 @@ function slackItem(conversation, { me, people, startMs }, directReplies, teams) 
         source: "slack",
         name: where === null ? `Message from ${asker.person.name}` : `Slack in ${where}`,
         url: asker.url,
-        text: messages
-          .map(
-            (message) =>
-              `${message.person.name}: ${message.text === "" ? "(a file or a card)" : message.text}`,
-          )
-          .join("\n"),
+        text: [
+          linesOf([...messages, ...rest].sort((left, right) => left.atMs - right.atMs)),
+          ...(before.length === 0 ? [] : [`Written there shortly before:\n${linesOf(before)}`]),
+        ].join("\n\n"),
       },
     ],
     refs: refsIn(messages.map((message) => message.text).join("\n"), teams),

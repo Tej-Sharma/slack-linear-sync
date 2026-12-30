@@ -11,9 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Argument from "effect/cli/Argument";
-import * as Command from "effect/cli/Command";
-import * as Flag from "effect/cli/Flag";
+import { Argument, Command, Flag } from "effect/cli";
 
 import { run, ScenarioError } from "./scenarios/shell.ts";
 
@@ -152,10 +150,8 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
           : `Not proven: the scenario fails on base ${baseSha} and still fails on head ${headSha}.`;
 
   const labels = [...new Set([...base.captures, ...head.captures].map(captureLabel))];
-  // A scenario can capture the same step more than once; pair the nth shot on each side.
-  const capturesFor = (result: SideResult, label: string) =>
-    result.captures.filter((path) => captureLabel(path) === label);
-  const cell = (side: string, result: SideResult, label: string, capture: string | undefined) => {
+  const cell = (side: string, result: SideResult, label: string) => {
+    const capture = result.captures.find((path) => captureLabel(path) === label);
     if (capture === undefined) return "";
     const destination = link(capture).replace(/[<>|\r\n]/gu, encodeURIComponent);
     const markdownUrl = /[()\s]/u.test(destination) ? `<${destination}>` : destination;
@@ -173,15 +169,9 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
     `|  | Base ${baseSha} | Head ${headSha} |`,
     "| --- | --- | --- |",
     `| Result | ${outcome(base)} | ${outcome(head)} |`,
-    ...labels.flatMap((label) => {
-      const left = capturesFor(base, label);
-      const right = capturesFor(head, label);
-      return Array.from(
-        { length: Math.max(left.length, right.length) },
-        (_, index) =>
-          `| ${label} | ${cell("Base", base, label, left[index])} | ${cell("Head", head, label, right[index])} |`,
-      );
-    }),
+    ...labels.map(
+      (label) => `| ${label} | ${cell("Base", base, label)} | ${cell("Head", head, label)} |`,
+    ),
     "",
   ].join("\n");
   return {
