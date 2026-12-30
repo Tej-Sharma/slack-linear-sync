@@ -1,6 +1,6 @@
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { hasProjectLine, PROJECT_LINE_KIND } from "@t3tools/client-runtime/user-message";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   formatComposerContextReference,
   isAttachmentOnlyBootstrapPrompt,

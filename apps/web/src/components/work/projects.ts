@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { mostUrgent, PAGE_REQUEST, priorityRank, type Priority } from "./taskPage";
 import type { Goal, KeptItem, Placed, Project } from "./projectData";

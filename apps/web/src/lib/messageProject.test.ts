@@ -2,12 +2,8 @@ import {
   resolveUserMessagePresentation,
   projectLineOf,
 } from "@t3tools/client-runtime/user-message";
-import {
-  EnvironmentId,
-  MessageId,
-  OrchestrationMessageContext,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   projectComposerContextForProvider,

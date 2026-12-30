@@ -7,6 +7,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { hasPendingKeys } from "../components/chat/pendingKeys";
+import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
   composerDraftHasUserContent,
@@ -22,7 +23,7 @@ import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
- * Moves an unsent draft with content, pending keys or active dictation to
+ * Moves an unsent draft with content, preparing images, pending keys or active dictation to
  * `project`. For an empty draft with none of these, the caller should open the project's own
  * draft to avoid replacing it and stranding browser tabs on it. An agent of the work window has
  * a draft of its own, which moves empty too.
@@ -38,6 +39,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
       pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
     (!isAgentDraft(session) &&
       !composerDraftHasUserContent(draft) &&
+      countPreparingComposerImages(composerTargetKey(draftId)) === 0 &&
       !hasPendingKeys(composerTargetKey(draftId)) &&
       !hasActiveVoiceInput(composerTargetKey(draftId)))
   ) {
